@@ -1,0 +1,4 @@
+import {sqliteTable,text,integer,index,uniqueIndex} from 'drizzle-orm/sqlite-core';
+export const records=sqliteTable('records',{id:text('id').primaryKey(),owner:text('owner').notNull(),kind:text('kind').notNull(),createdAt:text('created_at').notNull(),payload:text('payload').notNull(),fingerprint:text('fingerprint')},t=>[index('records_owner_kind_date').on(t.owner,t.kind,t.createdAt),uniqueIndex('records_owner_fingerprint').on(t.owner,t.fingerprint)]);
+export const locks=sqliteTable('locks',{id:text('id').primaryKey(),expiresAt:integer('expires_at').notNull(),token:text('token').notNull()});
+export const watchlist=sqliteTable('watchlist',{id:text('id').primaryKey(),owner:text('owner').notNull(),term:text('term').notNull(),createdAt:text('created_at').notNull()},t=>[uniqueIndex('watchlist_owner_term').on(t.owner,t.term)]);

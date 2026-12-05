@@ -23,10 +23,16 @@ const MATCHES:Record<string,RegExp> = {
  coolers:/refrigeracion liquida|enfriamiento liquido|water cooling|\baio\b/,audifonos:/audifono|headset|auricular/,
  teclados:/teclado|\bmouse\b/,almacenamiento:/\b(ssd|nvme|ram|ddr[345])\b/,energia:/\bups\b|inversor/,
 };
-export function categoryFor(text:string):string {const t=normalize(text);if(MATCHES.laptops.test(t))return 'laptops';for(const c of CATEGORIES)if(MATCHES[c.key].test(t))return c.key;return 'otros';}
+// El producto principal es el que se nombra primero («audífonos para PS5» → audífonos).
+// Excepción: una GPU mencionada junto a una laptop describe la laptop («RTX 4060 laptop»).
+export function categoryFor(text:string):string {
+ const t=normalize(text);let best='otros',pos=Infinity;
+ for(const c of CATEGORIES){const m=MATCHES[c.key].exec(t);if(m&&m.index<pos){best=c.key;pos=m.index;}}
+ return best==='graficas'&&MATCHES.laptops.test(t)?'laptops':best;
+}
 export function intentFor(query:string):{level:'alta'|'media'|'exploratoria';reason:string} {
  const t=normalize(query);
- if(/como (reparar|instalar|arreglar|configurar)|\b(driver|drivers|manual|reparacion|tutorial|definicion)\b|que es\b/.test(t))return {level:'exploratoria',reason:'Consulta de información, configuración o reparación.'};
+ if(/como (reparar|instalar|arreglar|configurar)|\b(driver|drivers|manual|reparacion|tutorial|definicion)\b|\bque es\b/.test(t))return {level:'exploratoria',reason:'Consulta de información, configuración o reparación.'};
  if(/\b(comprar|compro|busco|cotizar|cotizacion|disponible|disponibilidad)\b|donde (comprar|consigo|conseguir)|entrega (hoy|inmediata)/.test(t))return {level:'alta',reason:'La frase expresa búsqueda de compra, cotización o disponibilidad.'};
  if(/\b(precio|precios|oferta|ofertas|barato|barata|cuesta|envio|tienda)\b/.test(t))return {level:'media',reason:'La frase evalúa precio, oferta o condiciones de venta.'};
  return {level:'exploratoria',reason:'Identifica un producto; no expresa una compra de forma explícita.'};
@@ -39,14 +45,24 @@ export function parseNumber(raw:unknown):number|null {
  else {const sep=dot>=0?'.':comma>=0?',':null;if(sep){const parts=s.split(sep);s=parts.length===2&&parts[1].length<=2?parts[0]+'.'+parts[1]:parts.join('');}}
  const n=Number(s);return Number.isFinite(n)&&n>=0?n:null;
 }
+// Acepta abreviaturas de Keyword Planner: «1K – 10K», «1 mil – 10 mil», «1 M».
+function parseVolumeNumber(raw:string):number|null {
+ const m=/^(.*?)\s*(k|mil|m|mill(?:on|ones)?)\.?$/i.exec(raw.trim());if(!m)return parseNumber(raw);
+ const n=parseNumber(m[1]);if(n===null)return null;const factor=/^(k|mil)$/i.test(m[2])?1e3:1e6;return Math.round(n*factor);
+}
 export function parseVolume(raw:unknown):{min:number;max:number}|null {
  const s=String(raw??'').trim();if(!s||s==='—'||s==='--')return null;
- const parts=s.split(/\s*[-–]\s*/);const a=parseNumber(parts[0]);const b=parts.length>1?parseNumber(parts[1]):a;
+ const parts=s.split(/\s*[-–]\s*/);if(parts.length>2)return null;const a=parseVolumeNumber(parts[0]);const b=parts.length>1?parseVolumeNumber(parts[1]):a;
  return a!==null&&b!==null&&Number.isInteger(a)&&Number.isInteger(b)&&a<=b?{min:a,max:b}:null;
 }
 export function csvRows(input:string):string[][] {
- const txt=input.replace(/^\uFEFF/,'');const first=txt.split(/\r?\n/).find(l=>/keyword|palabra clave|consulta|termino|query/i.test(l))??txt.split(/\r?\n/)[0]??'';
- const counts=['\t',';',','].map(s=>[s,first.split(s).length] as const);const sep=[...counts].sort((a,b)=>b[1]-a[1])[0][0];
+ const txt=input.replace(/^\uFEFF/,'');const lines=txt.split(/\r?\n/);
+ // El separador se elige con la fila cuyo campo coincide exactamente con un encabezado conocido;
+ // así un preámbulo como «Keyword Stats …» o «1 de noviembre, 2025 - …» no lo determina.
+ const header=/^"?\s*(keyword|palabra clave|consulta|termino|término|query)\s*"?$/i;
+ const seps=['\t',';',','];const found=lines.map(l=>seps.find(s=>l.split(s).length>1&&l.split(s).some(c=>header.test(c.trim())))).find(Boolean);
+ const first=lines.find(l=>/keyword|palabra clave|consulta|termino|query/i.test(l))??lines[0]??'';
+ const sep=found??[...seps.map(s=>[s,first.split(s).length] as const)].sort((a,b)=>b[1]-a[1])[0][0];
  let row:string[]=[],cell='',quoted=false;const rows:string[][]=[];
  for(let i=0;i<txt.length;i++){const ch=txt[i];if(ch==='"'){if(quoted&&txt[i+1]==='"'){cell+='"';i++;}else quoted=!quoted;}else if(!quoted&&ch===sep){row.push(cell);cell='';}else if(!quoted&&(ch==='\n'||ch==='\r')){if(ch==='\r'&&txt[i+1]==='\n')i++;row.push(cell);if(row.some(c=>c.trim()))rows.push(row);row=[];cell='';}else cell+=ch;}
  if(quoted)throw new Error('El CSV contiene comillas sin cerrar.');row.push(cell);if(row.some(c=>c.trim()))rows.push(row);return rows;

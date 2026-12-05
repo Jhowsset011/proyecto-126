@@ -77,3 +77,9 @@ export function catalogProducts(input:unknown):Product[]{
 export function canonicalUrl(url:string):string|null {try{const u=new URL(url);if(!['http:','https:'].includes(u.protocol))return null;for(const k of [...u.searchParams.keys()])if(/^(utm_|fbclid|gclid)/.test(k))u.searchParams.delete(k);u.hash='';return u.toString();}catch{return null;}}
 export function localEvidence(text:string,url:string):boolean {let host='';try{host=new URL(url).hostname;}catch{return false;}return /\.do$/.test(host)||/republica dominicana|santo domingo|santiago de los caballeros|\brd\$|\bdop\b/.test(normalize(text));}
 export function safeEvidenceUrl(url:string):string|null{return canonicalUrl(url);}
+
+export function productMatchesQuery(query:string,text:string):boolean {
+ const clean=(s:string)=>normalize(s).replace(/\bmonitores\b/g,'monitor').replace(/\bimpresoras\b/g,'impresora').replace(/[^a-z0-9]+/g,' ').trim();
+ const tokens=clean(query).split(' ').filter(t=>t.length>1&&!['de','del','para','en','un','una','el','la','los','las','comprar','precio','precios','busco'].includes(t));
+ const words=clean(text).split(' ');return tokens.length>0&&tokens.every(t=>words.includes(t));
+}

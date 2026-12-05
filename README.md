@@ -2,6 +2,12 @@
 
 Aplicación que se ejecuta directamente en **https://jhowsset011.github.io/proyecto-126/**, sin redirigir ni cargar la aplicación de otro alojamiento.
 
+## Buscador por producto
+
+El buscador acepta marcas, modelos o frases como «monitor MSI» e «impresora Epson». Cada consulta guarda un informe con sugerencias reales de Google y su clasificación lingüística. El catálogo y el tráfico de KODEX no intervienen en ese informe.
+
+Los volúmenes automáticos por país, el histórico mensual, las publicaciones de vendedores, las solicitudes públicas y los comentarios **no están conectados**. Se muestran como pendientes; los enlaces de comprobación externa no se cuentan como datos. Para automatizar estas métricas hará falta una fuente autorizada y un servicio que proteja sus credenciales. La lista de competidores se añadirá posteriormente. No se suman variantes importadas como tamaño del mercado.
+
 ## Versión GitHub Pages
 
 - React y TypeScript compilados como archivos estáticos en `docs/`.

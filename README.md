@@ -6,7 +6,7 @@ Aplicación que se ejecuta directamente en **https://jhowsset011.github.io/proye
 
 El buscador acepta marcas, modelos o frases como «monitor MSI» e «impresora Epson». Cada consulta guarda un informe con sugerencias reales de Google y su clasificación lingüística. El catálogo y el tráfico de KODEX no intervienen en ese informe.
 
-Los volúmenes automáticos por país, el histórico mensual, las publicaciones de vendedores, las solicitudes públicas y los comentarios **no están conectados**. Se muestran como pendientes; los enlaces de comprobación externa no se cuentan como datos. Para automatizar estas métricas hará falta una fuente autorizada y un servicio que proteja sus credenciales. La lista de competidores se añadirá posteriormente. No se suman variantes importadas como tamaño del mercado.
+El código del conector de volúmenes e histórico por país está preparado, pero **no está activado ni validado con una cuenta autorizada**. Las publicaciones de vendedores, solicitudes públicas y comentarios siguen sin conectar. Se muestran como pendientes; los enlaces de comprobación externa no se cuentan como datos. El conector directo requiere autorización de Google y acceso Basic; los tokens son temporales y no se guardan. La lista de competidores se añadirá posteriormente. No se suman variantes importadas como tamaño del mercado.
 
 ## Versión GitHub Pages
 
@@ -20,7 +20,19 @@ Los volúmenes automáticos por país, el histórico mensual, las publicaciones 
 - Sin inicio de sesión. Quien tenga acceso a este perfil del navegador puede leer sus análisis.
 - Escaneo manual mientras la página está abierta. Sin claves privadas en el cliente, llamadas al servidor anterior, telemetría ni cron en segundo plano.
 
-Las sugerencias son pistas, no conteos de compradores. Para comparar demanda se necesitan volúmenes importados de RD. La intención se infiere del lenguaje y no constituye probabilidad de conversión.
+Las sugerencias son pistas, no conteos de compradores. Para comparar demanda se necesitan métricas de RD importadas o de una conexión API autorizada. La intención se infiere del lenguaje y no constituye probabilidad de conversión.
+
+## Conector directo de Google Ads
+
+El proyecto de Google Cloud es `kodex-radar-rd-126`. El conector usa Google Identity Services y la API REST v26 directamente desde GitHub Pages. La prueba de CORS del endpoint de métricas históricas respondió permitiendo el origen `https://jhowsset011.github.io` y las cabeceras `authorization,content-type`.
+
+`pages-app/google-config.json` acepta solo un **ID de cliente OAuth público**, nunca un secreto OAuth. Mientras `clientId` esté vacío, el botón permanece deshabilitado y no se carga el script de identidad de Google. No hay credenciales listas ni conexión implícita por haber habilitado la API.
+
+El usuario autoriza el scope de Ads en Google y el token de corta duración se guarda solo en memoria. No se solicita refresh token, no se persisten tokens y no se implementan métodos de modificación de anuncios. La conexión se pierde al recargar. El ID de cuenta se valida y las solicitudes fijan RD (`2214`), español (`1003`) y `GOOGLE_SEARCH`. Los resultados, sus errores y la fecha se guardan como parte de cada análisis local. Se preservan valores ausentes, ceros explícitos y variantes agrupadas; no se suman variantes como tamaño del mercado.
+
+Para activar faltan: verificar la marca para el acceso Basic, obtener la aprobación de Google para Keyword Planning, crear un cliente OAuth de tipo Web con origen autorizado `https://jhowsset011.github.io`, colocar su ID público en la configuración y autorizar una consulta real desde el sitio publicado. La creación de credenciales y la autorización de la cuenta requieren confirmación del titular. No se debe afirmar que la integración está operativa antes de esa prueba.
+
+La política pública de la aplicación está en `pages-app/privacidad.html` y se copia a `docs/privacidad.html` en el build. Consultar las [reglas de acceso](https://developers.google.com/google-ads/api/docs/api-policy/access-levels), [verificación de marca](https://developers.google.com/google-ads/api/docs/api-policy/brand-verification) y [modelo de token](https://developers.google.com/identity/oauth2/web/guides/use-token-model) antes de configurar Google.
 
 ## Construir y publicar
 

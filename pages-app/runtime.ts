@@ -1,4 +1,6 @@
 import {CATEGORIES,VERSION,normalize,categoryFor,intentFor,catalogProducts,parseKeywords,type Product,type KeywordRow} from '../lib/radar';
+import {googleDemand} from './google-ads';
+import {productMatchesQuery} from '../lib/radar';
 export type Evidence={query:string;category:string;kind:string;intent:ReturnType<typeof intentFor>;url:string|null;source:string;geo:string;observedAt:string};
 type RecordRow={id:string;kind:string;createdAt:string;status:string;fingerprint?:string;[key:string]:unknown};
 const DB_NAME='kodex-radar-github-v1';
@@ -29,7 +31,9 @@ export async function localCall(path:string,body?:unknown):Promise<unknown>{cons
  if(url.pathname==='/discover'){
  const query=String(args.query??'').trim();if(query.length<2||query.length>80)throw new Error('Escribe entre 2 y 80 caracteres.');
  let terms:string[]=[],status='ok',error='';try{terms=await googleSuggest(query);}catch(e){status='error';error=(e as Error).message;}
- return append('discovery',{version:VERSION,status,query,terms:terms.map(query=>({query,intent:intentFor(query),category:categoryFor(query)})),autocomplete:{status,error},demand:{status:'sin_conectar',country:'DO'},competitors:{status:'sin_conectar'},buyerRequests:{status:'sin_conectar'},purchaseComments:{status:'sin_conectar'},web:{status:'sin_conectar',evidence:[]},error,observedAt:new Date().toISOString()});
+ const demand=await googleDemand(query,terms.filter(t=>productMatchesQuery(query,t)));
+ const overall=status==='ok'?(demand.status==='error'?'parcial':'ok'):demand.status==='ok'?'parcial':'error';
+ return append('discovery',{version:VERSION,status:overall,query,terms:terms.map(query=>({query,intent:intentFor(query),category:categoryFor(query)})),autocomplete:{status,error},demand,sources:{autocomplete:{status,error},googleAds:{status:demand.status,error:demand.error}},competitors:{status:'sin_conectar'},buyerRequests:{status:'sin_conectar'},purchaseComments:{status:'sin_conectar'},web:{status:'sin_conectar',evidence:[]},error,observedAt:new Date().toISOString()});
  }
 
  throw new Error('Operación local no disponible.');

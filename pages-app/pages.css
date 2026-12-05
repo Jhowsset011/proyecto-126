@@ -1,0 +1,3 @@
+.local-storage-note{display:flex;align-items:center;gap:8px;color:#9eb7c4;font-size:12px;margin-bottom:22px}.local-storage-note svg{color:var(--mint)}.backup-controls{padding:0 22px 22px;border-bottom:1px solid var(--line)}.backup-controls p{font-size:14px;color:var(--muted);margin-bottom:14px}.backup-controls>div{display:flex;flex-wrap:wrap;gap:10px}.backup-controls>p[role]{color:var(--mint);margin:14px 0 0}
+
+.paste-csv textarea{display:block;width:100%;margin-top:12px;background:#101b26;color:var(--text);border:1px solid #344d5d;border-radius:6px;padding:12px;font:14px/1.5 ui-monospace,monospace;resize:vertical}

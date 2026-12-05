@@ -1,3 +1,42 @@
+# Proyecto 126 · KODEX Radar en GitHub Pages
+
+Aplicación que se ejecuta directamente en **https://jhowsset011.github.io/proyecto-126/**, sin redirigir ni cargar la aplicación de otro alojamiento.
+
+## Versión GitHub Pages
+
+- React y TypeScript compilados como archivos estáticos en `docs/`.
+- Google Autocomplete consultado directamente desde el navegador mediante su respuesta pública JSONP. Español, preferencia de región RD; no verifica la ubicación de los usuarios ni mide búsquedas mensuales.
+- Catálogo KODEX consultado directamente con CORS, clasificación conservadora de productos completos y precios normalizados.
+- Se intenta consultar Trends RSS. Si la fuente no autoriza consultas entre sitios, se registra el fallo; no se inventan resultados ni se usa un proxy externo.
+- Importación CSV/TSV o texto pegado, con volúmenes exactos o rangos, país declarado, fuente y período.
+- Historial y favoritos en **IndexedDB del navegador**. Persisten al recargar, pero no se sincronizan entre dispositivos ni con el alojamiento anterior. El navegador puede eliminar almacenamiento; usa los respaldos.
+- Exportar/restaurar respaldo JSON desde Historial. La restauración combina registros y conserva los existentes; omite duplicados. Los respaldos son privados: no subirlos a GitHub.
+- Sin inicio de sesión. Quien tenga acceso a este perfil del navegador puede leer sus análisis.
+- Escaneo manual mientras la página está abierta. Sin claves privadas en el cliente, llamadas al servidor anterior, telemetría ni cron en segundo plano.
+
+Las sugerencias son pistas, no conteos de compradores. Para comparar demanda se necesitan volúmenes importados de RD. La intención se infiere del lenguaje y no constituye probabilidad de conversión.
+
+## Construir y publicar
+
+```sh
+npm ci
+npm run build:pages
+npm test
+node node_modules/typescript/bin/tsc --noEmit
+```
+
+`pages-app/` contiene la interfaz y el motor local. `lib/radar.ts` comparte el análisis de consultas, categorías y precios. `scripts/build-pages.mjs` produce `docs/index.html`, `docs/assets/`, `docs/favicon.svg` y `.nojekyll`. Los archivos compilados se incluyen en Git porque Pages está configurado para publicar `main:/docs`. El build conserva `docs/PLATFORM.md`.
+
+La configuración `base: /proyecto-126/` mantiene los recursos en el mismo dominio y subdirectorio. No hay redirección, iframe remoto ni backend necesario para esta versión.
+
+## Historial del alojamiento anterior
+
+El código anterior con servidor y D1 se conserva en `app/`, `worker/` y `db/` como referencia y alternativa de alojamiento. Sus datos no se borran ni se transfieren automáticamente al origen de GitHub. El desarrollo y la publicación de la versión con servidor están documentados en `docs/PLATFORM.md`.
+
+---
+
+## Documentación de la versión anterior con servidor
+
 # KODEX Radar RD
 
 Aplicación nueva para descubrir productos y analizar señales comerciales en República Dominicana. No depende del proyecto anterior de Muse y no migra ni modifica su historial.

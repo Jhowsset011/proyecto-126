@@ -5,7 +5,7 @@ Aplicación nueva para descubrir productos y analizar señales comerciales en Re
 ## Qué hace
 
 - Escaneo manual de 14 categorías tecnológicas/gaming, con el mismo número de consultas por categoría.
-- Google Autocomplete para descubrir términos (sin equiparar sugerencias con volumen).
+- Google Autocomplete, con DuckDuckGo Autocomplete como respaldo, para descubrir términos (sin equiparar sugerencias con volumen).
 - Google Trends RSS DO para detectar tendencias tecnológicas generales.
 - Cruce con el catálogo público KODEX, precios monetarios normalizados y clasificación conservadora de productos completos.
 - Búsqueda web opcional con Brave; exige `BRAVE_SEARCH_API_KEY` como secreto del servidor. Sin clave muestra «Sin conectar».
@@ -59,7 +59,7 @@ Publicar mediante la habilidad Sites y sus helpers de instalación, build, sincr
 ## Fuentes y límites
 
 - Catálogo: https://gaming.kodex.com.do/js/productos.json
-- Autocomplete: idioma español, preferencia `gl=do`; no verifica el país de los usuarios ni ofrece volúmenes. https://support.google.com/websearch/answer/7368877?hl=es
+- Autocomplete: Google con idioma español y preferencia `gl=do`; DuckDuckGo de respaldo general, sin afirmar ubicación dominicana; no verifica el país de los usuarios ni ofrece volúmenes. https://support.google.com/websearch/answer/7368877?hl=es
 - Trends RSS: solo tendencias generales; que no haya coincidencias no demuestra demanda cero. https://support.google.com/trends/answer/4365533?hl=es
 - Brave: `country=ALL`, contexto RD en la consulta y filtro por dominio/contenido y categoría. No se usa un código de país no soportado. https://api-dashboard.search.brave.com/api-reference/web/search/get
 

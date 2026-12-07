@@ -1,5 +1,6 @@
 // Login de KODEX Radar (solo en la versión servida desde Cloudflare).
 import {useEffect, useState} from 'react';
+import kodexLogo from './assets/kodex-logo.png';
 import {AlertCircle, Eye, EyeOff, KeyRound, Loader2, LogIn, Radar, ShieldCheck, UserPlus} from 'lucide-react';
 
 export const serverMode = import.meta.env.VITE_APP_MODE === 'server';
@@ -35,11 +36,11 @@ const PASSWORD_HINT = 'Mínimo 10 caracteres, con letras y números.';
 function Shell({title, subtitle, children}: {title: string; subtitle: string; children: React.ReactNode}) {
   return <div className="auth-page">
     <section className="auth-hero" aria-hidden="true">
-      <div className="brand"><div className="brand-mark"><Radar size={26} /></div><div>KODEX<span>RADAR DE DEMANDA</span></div></div>
+      <div className="auth-brand"><img src={kodexLogo} alt="" /><span>RADAR DE DEMANDA</span></div>
       <div className="auth-hero-copy"><h2>Decide qué vender con <em>datos reales de RD.</em></h2><p>Búsquedas mensuales en Google, tendencias de 12 meses y comparación de productos para tu tienda.</p></div>
       <ul><li><ShieldCheck size={17} />Acceso privado para tu equipo</li><li><Radar size={17} />Demanda real de República Dominicana</li></ul>
     </section>
-    <section className="auth-panel"><div className="auth-card"><div className="auth-mobile-brand"><Radar size={22} />KODEX RADAR</div><h1>{title}</h1><p className="auth-subtitle">{subtitle}</p>{children}</div></section>
+    <section className="auth-panel"><div className="auth-card"><div className="auth-mobile-brand"><img src={kodexLogo} alt="KODEX Gaming" /><span>RADAR DE DEMANDA</span></div><h1>{title}</h1><p className="auth-subtitle">{subtitle}</p>{children}</div></section>
   </div>;
 }
 

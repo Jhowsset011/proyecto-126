@@ -1,14 +1,12 @@
 import {useState} from 'react';
-import {CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis} from 'recharts';
 import {AlertCircle, ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, GitCompare, KeyRound, Loader2, Plus, Search, Sparkles, TrendingUp, X} from 'lucide-react';
 import {MAX_COMPARE, monthLabel, normalizeKeyword, parseDataForSeo, summarize, type DemandItem, type DemandSummary} from '../lib/demand';
 import sample from '../tests/fixtures/search_volume_do.json';
 import {localCall} from './runtime';
+import {COLORS, CpcChart, HBars, IntentChart, SeasonChart, Spark, TrendChart, fmt} from './DemandCharts';
 
 const API = String(import.meta.env.VITE_DEMAND_API_URL ?? '').replace(/\/+$/, '');
 const CODE_KEY = 'kodex-demand-access-code';
-const COLORS = ['#6be2bc', '#85baff', '#e8bf79', '#ae9bfa', '#f2949b'];
-const fmt = (n: number | null | undefined) => (n === null || n === undefined ? '—' : new Intl.NumberFormat('es-DO').format(n));
 const LEVEL: Record<DemandSummary['level'], {label: string; tone: string}> = {alta: {label: 'Demanda alta', tone: 'mint'}, media: {label: 'Demanda media', tone: 'amber'}, baja: {label: 'Demanda baja', tone: 'muted'}, sin_datos: {label: 'Sin datos', tone: 'muted'}};
 
 type Item = DemandItem & {cached?: boolean};
@@ -22,33 +20,6 @@ function TrendText({s}: {s: DemandSummary}) {
   if (s.trendPct === null) return <span className="no-data">Sin datos suficientes</span>;
   const Icon = s.trend === 'subiendo' ? ArrowUpRight : s.trend === 'bajando' ? ArrowDownRight : ArrowRight;
   return <span className={'trend ' + s.trend}><Icon size={15} />{s.trendPct > 0 ? '+' : ''}{fmt(s.trendPct)}%</span>;
-}
-
-function Spark({item, color = COLORS[0]}: {item: Item; color?: string}) {
-  if (!item.monthly.length) return <span className="no-data">—</span>;
-  return <div className="spark" aria-hidden="true"><ResponsiveContainer width="100%" height={34}><LineChart data={item.monthly}><Line type="monotone" dataKey="volume" stroke={color} strokeWidth={2} dot={false} isAnimationActive={false} /></LineChart></ResponsiveContainer></div>;
-}
-
-function Chart({items}: {items: Item[]}) {
-  const base = items.find(i => i.monthly.length)?.monthly ?? [];
-  const rows = base.map(p => {
-    const row: Record<string, string | number | null> = {label: monthLabel(p)};
-    for (const it of items) row[it.keyword] = it.monthly.find(m => m.year === p.year && m.month === p.month)?.volume ?? null;
-    return row;
-  });
-  if (!rows.length) return <div className="empty"><h3>Sin historial mensual</h3><p>Google no tiene suficientes búsquedas en RD para mostrar una curva de este producto.</p></div>;
-  return <div className="demand-chart" role="img" aria-label={'Búsquedas mensuales en RD de ' + items.map(i => i.keyword).join(', ')}>
-    <ResponsiveContainer width="100%" height={300}>
-      <LineChart data={rows} margin={{top: 10, right: 18, bottom: 0, left: 0}}>
-        <CartesianGrid stroke="#23303e" vertical={false} />
-        <XAxis dataKey="label" stroke="#8b9aab" tick={{fontSize: 12}} tickLine={false} axisLine={false} />
-        <YAxis stroke="#8b9aab" tick={{fontSize: 12}} tickLine={false} axisLine={false} width={48} tickFormatter={v => fmt(Number(v))} />
-        <Tooltip contentStyle={{background: '#17212d', border: '1px solid #344c5d', borderRadius: 8}} labelStyle={{color: '#e9eff5'}} formatter={(v, name) => [fmt(Number(v)) + ' búsquedas', String(name)]} />
-        {items.map((it, i) => <Line key={it.keyword} type="monotone" dataKey={it.keyword} stroke={COLORS[i % COLORS.length]} strokeWidth={2.5} dot={{r: 3}} activeDot={{r: 5}} connectNulls isAnimationActive={false} />)}
-      </LineChart>
-    </ResponsiveContainer>
-    {items.length > 1 && <div className="chart-legend">{items.map((it, i) => <span key={it.keyword}><i style={{background: COLORS[i % COLORS.length]}} />{it.keyword}</span>)}</div>}
-  </div>;
 }
 
 export function DemandView({onSaved}: {onSaved: () => void}) {
@@ -166,11 +137,22 @@ export function DemandView({onSaved}: {onSaved: () => void}) {
         <article className="metric"><div className="metric-top"><span>Mejor mes</span><CalendarDays size={18} /></div><strong>{s.bestMonth ? monthLabel(s.bestMonth) : '—'}</strong><p>{s.bestMonth ? fmt(s.bestMonth.volume) + ' búsquedas' : 'Sin datos'}</p></article>
         <article className="metric"><div className="metric-top"><span>Nivel</span><Sparkles size={18} /></div><strong><span className={'badge big ' + LEVEL[s.level].tone}>{LEVEL[s.level].label}</span></strong><p>alta ≥ 1,000 · media 100–999 · baja &lt; 100</p></article>
       </div>
-      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">ÚLTIMOS 12 MESES</span><h2>Evolución de las búsquedas</h2></div></div><Chart items={[single]} /></article>
+      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">ÚLTIMOS 12 MESES</span><h2>Evolución de las búsquedas</h2></div></div><TrendChart items={[single]} /></article>
+      <div className="dm-grid">
+        <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">TEMPORADA</span><h2>¿En qué meses se busca más?</h2></div></div><SeasonChart item={single} /></article>
+        <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">VALOR COMERCIAL</span><h2>Coste por clic en Google Ads</h2></div></div>
+          <div className="cpc-summary"><strong>{single.cpc === null ? '—' : fmt(single.cpc, 2) + ' USD'}</strong><span>por clic · competencia {single.competition === 'HIGH' ? 'alta' : single.competition === 'MEDIUM' ? 'media' : single.competition === 'LOW' ? 'baja' : 'sin datos'}</span></div>
+          <p className="dm-foot">Lo que pagan los anunciantes por cada clic en esta búsqueda en RD. Un coste alto suele indicar intención de compra; una competencia baja, que anunciarse es barato. Al buscar variantes verás cuáles tienen más valor.</p></article>
+      </div>
       <article className="panel">
         <div className="panel-header"><div><span className="section-eyebrow">FORMAS DE BUSCARLO</span><h2>Variantes y productos relacionados</h2></div>
           {!related && <button className="btn" disabled={relatedBusy} onClick={() => void loadRelated(single.keyword)}>{relatedBusy ? <Loader2 size={16} className="spin" /> : <Sparkles size={16} />}Buscar variantes</button>}</div>
         {related && result?.demo && <p className="helper padded">Modo ejemplo: se muestran los demás productos de la prueba. Con el servidor conectado aparecerán las variantes reales de esta búsqueda.</p>}
+        {related && <div className="dm-grid inner">
+          <div><h3 className="dm-title">Variantes con más búsquedas</h3><HBars rows={related.items.filter(i => (i.searchVolume ?? 0) > 0).slice(0, 10).map(i => ({label: i.keyword, value: i.searchVolume ?? 0}))} unit="búsquedas/mes" /></div>
+          <div><h3 className="dm-title">Intención de búsqueda</h3><IntentChart items={related.items} /></div>
+          <div className="span-2"><h3 className="dm-title">Valor comercial de las variantes</h3><CpcChart items={related.items} /></div>
+        </div>}
         {related ? <VariantsTable items={related.items} onAnalyze={k => {setQuery(k); void analyze([k], false);}} onCompare={k => {setCompare(c => [...new Set([single.keyword, ...c, k])].slice(0, MAX_COMPARE)); setMode('comparar');}} /> : <p className="helper padded">Muestra hasta 30 búsquedas relacionadas con su volumen. Cada consulta nueva cuesta unos centavos; las repetidas salen de la caché.</p>}
       </article>
       <Notes />
@@ -178,8 +160,12 @@ export function DemandView({onSaved}: {onSaved: () => void}) {
 
     {result?.compare && <section className="product-report">
       <div className="report-heading"><div><span className="section-eyebrow">COMPARACIÓN · RD{result.demo ? ' · EJEMPLO' : ''}</span><h2>{result.items.map(i => i.keyword).join(' vs ')}</h2><p>Búsquedas mensuales en Google desde República Dominicana</p></div></div>
-      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">ÚLTIMOS 12 MESES</span><h2>¿Cuál se busca más?</h2></div></div><Chart items={result.items} /></article>
-      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">RANKING</span><h2>Resumen por producto</h2></div></div><VariantsTable items={[...result.items].sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1))} colors={result.items.map(i => i.keyword)} onAnalyze={k => {setMode('uno'); setQuery(k); void analyze([k], false);}} /></article>
+      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">ÚLTIMOS 12 MESES</span><h2>¿Cuál se busca más?</h2></div></div><TrendChart items={result.items} /></article>
+      <div className="dm-grid">
+        <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">RANKING</span><h2>Búsquedas al mes</h2></div></div><HBars rows={[...result.items].sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1)).map(i => ({label: i.keyword, value: i.searchVolume ?? 0, color: COLORS[result.items.indexOf(i) % COLORS.length]}))} unit="búsquedas/mes" /></article>
+        <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">VALOR COMERCIAL</span><h2>Coste por clic</h2></div></div><CpcChart items={result.items} colors={result.items.map(i => i.keyword)} /></article>
+      </div>
+      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">DETALLE</span><h2>Resumen por producto</h2></div></div><VariantsTable items={[...result.items].sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1))} colors={result.items.map(i => i.keyword)} onAnalyze={k => {setMode('uno'); setQuery(k); void analyze([k], false);}} /></article>
       <Notes />
     </section>}
 
@@ -189,10 +175,11 @@ export function DemandView({onSaved}: {onSaved: () => void}) {
 
 function VariantsTable({items, onAnalyze, onCompare, colors}: {items: Item[]; onAnalyze: (k: string) => void; onCompare?: (k: string) => void; colors?: string[]}) {
   if (!items.length) return <div className="empty"><h3>Sin variantes</h3><p>Google no devolvió búsquedas relacionadas para RD.</p></div>;
+  const top = Math.max(1, ...items.map(i => i.searchVolume ?? 0));
   return <div className="table-wrap"><table className="demand-table"><thead><tr><th>Búsqueda</th><th>Búsquedas / mes</th><th>Tendencia</th><th>Nivel</th><th>12 meses</th><th /></tr></thead><tbody>
     {items.map(it => {
       const s = summarize(it), color = colors ? COLORS[colors.indexOf(it.keyword) % COLORS.length] : COLORS[0];
-      return <tr key={it.keyword}><td><strong>{colors && <i className="dot" style={{background: color}} />}{it.keyword}</strong></td><td>{fmt(it.searchVolume)}</td><td><TrendText s={s} /></td><td><span className={'badge ' + LEVEL[s.level].tone}>{LEVEL[s.level].label}</span></td><td><Spark item={it} color={color} /></td>
+      return <tr key={it.keyword}><td><strong>{colors && <i className="dot" style={{background: color}} />}{it.keyword}</strong></td><td><div className="vcell"><span>{fmt(it.searchVolume)}</span><div className="vbar"><i style={{width: ((it.searchVolume ?? 0) / top) * 100 + '%', background: color}} /></div></div></td><td><TrendText s={s} /></td><td><span className={'badge ' + LEVEL[s.level].tone}>{LEVEL[s.level].label}</span></td><td><Spark item={it} color={color} /></td>
         <td className="row-actions"><button className="btn subtle" onClick={() => onAnalyze(it.keyword)}>Analizar</button>{onCompare && <button className="btn subtle" onClick={() => onCompare(it.keyword)}><GitCompare size={14} />Comparar</button>}</td></tr>;
     })}
   </tbody></table></div>;

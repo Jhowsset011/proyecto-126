@@ -4,7 +4,7 @@ Aplicación que se ejecuta directamente en **https://jhowsset011.github.io/proye
 
 ## Demanda en Google (DataForSEO)
 
-Pantalla principal: búsquedas mensuales en Google desde RD, tendencia de 12 meses, mejor mes, nivel de demanda, variantes y comparación de hasta 5 productos. Los datos llegan desde el servidor `demand-api/` (Cloudflare Worker), que guarda las credenciales de DataForSEO; la página nunca las contiene. Sin `VITE_DEMAND_API_URL` la pantalla funciona en modo ejemplo con los datos reales de la prueba de `tests/fixtures/`. Ver `demand-api/README.md`.
+Pantalla principal: búsquedas mensuales en Google desde RD, tendencia de 12 meses, mejor mes, nivel de demanda, variantes y comparación de hasta 5 productos. Los datos llegan desde el servidor `demand-api/` (Cloudflare Worker), que guarda las credenciales de DataForSEO; la página nunca las contiene. La versión con login (`npm run build:app`) se publica en Cloudflare junto al servidor y usa una base de datos D1; la versión de GitHub Pages funciona en modo ejemplo con los datos reales de la prueba de `tests/fixtures/`. Ver `demand-api/README.md`.
 
 ## Buscador por producto
 

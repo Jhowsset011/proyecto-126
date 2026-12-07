@@ -1,0 +1,203 @@
+import {useState} from 'react';
+import {CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis} from 'recharts';
+import {AlertCircle, ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, GitCompare, KeyRound, Loader2, Plus, Search, Sparkles, TrendingUp, X} from 'lucide-react';
+import {MAX_COMPARE, monthLabel, normalizeKeyword, parseDataForSeo, summarize, type DemandItem, type DemandSummary} from '../lib/demand';
+import sample from '../tests/fixtures/search_volume_do.json';
+import {localCall} from './runtime';
+
+const API = String(import.meta.env.VITE_DEMAND_API_URL ?? '').replace(/\/+$/, '');
+const CODE_KEY = 'kodex-demand-access-code';
+const COLORS = ['#6be2bc', '#85baff', '#e8bf79', '#ae9bfa', '#f2949b'];
+const fmt = (n: number | null | undefined) => (n === null || n === undefined ? '—' : new Intl.NumberFormat('es-DO').format(n));
+const LEVEL: Record<DemandSummary['level'], {label: string; tone: string}> = {alta: {label: 'Demanda alta', tone: 'mint'}, media: {label: 'Demanda media', tone: 'amber'}, baja: {label: 'Demanda baja', tone: 'muted'}, sin_datos: {label: 'Sin datos', tone: 'muted'}};
+
+type Item = DemandItem & {cached?: boolean};
+type Result = {items: Item[]; compare: boolean; demo?: boolean};
+type Related = {keyword: string; items: Item[]};
+
+const demoItems = parseDataForSeo(sample).items;
+const demo = (keywords: string[]): Item[] => keywords.map(k => demoItems.find(i => i.keyword === normalizeKeyword(k)) ?? {keyword: normalizeKeyword(k), searchVolume: null, competition: null, cpc: null, monthly: []});
+
+function TrendText({s}: {s: DemandSummary}) {
+  if (s.trendPct === null) return <span className="no-data">Sin datos suficientes</span>;
+  const Icon = s.trend === 'subiendo' ? ArrowUpRight : s.trend === 'bajando' ? ArrowDownRight : ArrowRight;
+  return <span className={'trend ' + s.trend}><Icon size={15} />{s.trendPct > 0 ? '+' : ''}{fmt(s.trendPct)}%</span>;
+}
+
+function Spark({item, color = COLORS[0]}: {item: Item; color?: string}) {
+  if (!item.monthly.length) return <span className="no-data">—</span>;
+  return <div className="spark" aria-hidden="true"><ResponsiveContainer width="100%" height={34}><LineChart data={item.monthly}><Line type="monotone" dataKey="volume" stroke={color} strokeWidth={2} dot={false} isAnimationActive={false} /></LineChart></ResponsiveContainer></div>;
+}
+
+function Chart({items}: {items: Item[]}) {
+  const base = items.find(i => i.monthly.length)?.monthly ?? [];
+  const rows = base.map(p => {
+    const row: Record<string, string | number | null> = {label: monthLabel(p)};
+    for (const it of items) row[it.keyword] = it.monthly.find(m => m.year === p.year && m.month === p.month)?.volume ?? null;
+    return row;
+  });
+  if (!rows.length) return <div className="empty"><h3>Sin historial mensual</h3><p>Google no tiene suficientes búsquedas en RD para mostrar una curva de este producto.</p></div>;
+  return <div className="demand-chart" role="img" aria-label={'Búsquedas mensuales en RD de ' + items.map(i => i.keyword).join(', ')}>
+    <ResponsiveContainer width="100%" height={300}>
+      <LineChart data={rows} margin={{top: 10, right: 18, bottom: 0, left: 0}}>
+        <CartesianGrid stroke="#23303e" vertical={false} />
+        <XAxis dataKey="label" stroke="#8b9aab" tick={{fontSize: 12}} tickLine={false} axisLine={false} />
+        <YAxis stroke="#8b9aab" tick={{fontSize: 12}} tickLine={false} axisLine={false} width={48} tickFormatter={v => fmt(Number(v))} />
+        <Tooltip contentStyle={{background: '#17212d', border: '1px solid #344c5d', borderRadius: 8}} labelStyle={{color: '#e9eff5'}} formatter={(v, name) => [fmt(Number(v)) + ' búsquedas', String(name)]} />
+        {items.map((it, i) => <Line key={it.keyword} type="monotone" dataKey={it.keyword} stroke={COLORS[i % COLORS.length]} strokeWidth={2.5} dot={{r: 3}} activeDot={{r: 5}} connectNulls isAnimationActive={false} />)}
+      </LineChart>
+    </ResponsiveContainer>
+    {items.length > 1 && <div className="chart-legend">{items.map((it, i) => <span key={it.keyword}><i style={{background: COLORS[i % COLORS.length]}} />{it.keyword}</span>)}</div>}
+  </div>;
+}
+
+export function DemandView({onSaved}: {onSaved: () => void}) {
+  const [query, setQuery] = useState(''), [compare, setCompare] = useState<string[]>([]), [mode, setMode] = useState<'uno' | 'comparar'>('uno');
+  const [result, setResult] = useState<Result | null>(null), [related, setRelated] = useState<Related | null>(null);
+  const [busy, setBusy] = useState(false), [relatedBusy, setRelatedBusy] = useState(false), [error, setError] = useState('');
+  const [code, setCode] = useState(() => (typeof localStorage === 'undefined' ? '' : localStorage.getItem(CODE_KEY) ?? '')), [codeDraft, setCodeDraft] = useState('');
+  const connected = !!API, needsCode = connected && !code;
+
+  async function api<T>(path: string, body: unknown): Promise<T> {
+    let res: Response;
+    try {
+      res = await fetch(API + path, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Access-Code': code}, body: JSON.stringify(body), credentials: 'omit', signal: AbortSignal.timeout(60000)});
+    } catch {
+      throw new Error('No se pudo conectar con el servidor de demanda. Revisa tu conexión.');
+    }
+    const data = (await res.json().catch(() => ({}))) as {error?: string};
+    if (res.status === 401) {
+      localStorage.removeItem(CODE_KEY);
+      setCode('');
+    }
+    if (!res.ok) throw new Error(data.error ?? 'Error del servidor (' + res.status + ').');
+    return data as T;
+  }
+
+  async function analyze(keywords: string[], asCompare: boolean) {
+    const list = [...new Set(keywords.map(normalizeKeyword).filter(k => k.length >= 2))];
+    if (!list.length) {
+      setError('Escribe un producto, marca o modelo.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setRelated(null);
+    try {
+      const items = connected ? (await api<{items: Item[]}>('/api/volume', {keywords: list})).items : demo(list);
+      setResult({items, compare: asCompare, demo: !connected});
+      if (connected) {
+        await localCall('demand', {keywords: list, compare: asCompare, items});
+        onSaved();
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadRelated(keyword: string) {
+    setRelatedBusy(true);
+    setError('');
+    try {
+      if (connected) setRelated(await api<Related>('/api/related', {keyword}));
+      else setRelated({keyword, items: [...demoItems].filter(i => i.keyword !== keyword).sort((a, b) => (b.searchVolume ?? 0) - (a.searchVolume ?? 0)).slice(0, 12)});
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setRelatedBusy(false);
+    }
+  }
+
+  const addCompare = (k: string) => {
+    const key = normalizeKeyword(k);
+    if (key.length < 2 || compare.includes(key)) return;
+    if (compare.length >= MAX_COMPARE) {
+      setError(`Puedes comparar hasta ${MAX_COMPARE} productos.`);
+      return;
+    }
+    setCompare([...compare, key]);
+    setMode('comparar');
+    setQuery('');
+  };
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (mode === 'uno') void analyze([query], false);
+    else {
+      const list = query.trim() ? [...compare, query] : compare;
+      if (query.trim() && compare.length < MAX_COMPARE) addCompare(query);
+      void analyze(list.slice(0, MAX_COMPARE), true);
+    }
+  };
+
+  const single = result && !result.compare ? result.items[0] : null;
+  const s = single ? summarize(single) : null;
+  const lastPoint = single?.monthly.filter(m => m.volume !== null).at(-1);
+
+  return <div className="demand">
+    <section className="panel demand-search">
+      <div className="panel-header"><div><span className="section-eyebrow">GOOGLE · REPÚBLICA DOMINICANA</span><h2>¿Cuánta gente busca tu producto?</h2></div><TrendingUp size={23} className="mint-text" /></div>
+      <div className="demand-tabs" role="tablist">
+        <button role="tab" aria-selected={mode === 'uno'} className={mode === 'uno' ? 'active' : ''} onClick={() => setMode('uno')}><Search size={15} />Un producto</button>
+        <button role="tab" aria-selected={mode === 'comparar'} className={mode === 'comparar' ? 'active' : ''} onClick={() => setMode('comparar')}><GitCompare size={15} />Comparar (hasta {MAX_COMPARE})</button>
+      </div>
+      <form className="discover-form" onSubmit={submit}>
+        <Search size={20} />
+        <input aria-label="Producto, marca o modelo" placeholder={mode === 'uno' ? 'impresora epson, ps5, laptop gamer…' : 'Añade productos para comparar…'} value={query} maxLength={80} onChange={e => setQuery(e.target.value)} />
+        {mode === 'comparar' && <button type="button" className="btn" disabled={!query.trim() || compare.length >= MAX_COMPARE} onClick={() => addCompare(query)}><Plus size={16} />Añadir</button>}
+        <button className="btn primary" disabled={busy || needsCode || (mode === 'comparar' ? !compare.length && !query.trim() : !query.trim())}>{busy ? <Loader2 size={17} className="spin" /> : <TrendingUp size={17} />}{mode === 'uno' ? 'Analizar' : 'Comparar'}</button>
+      </form>
+      {mode === 'comparar' && <div className="compare-chips">{compare.length ? compare.map((k, i) => <span key={k}><i style={{background: COLORS[i]}} />{k}<button aria-label={'Quitar ' + k} onClick={() => setCompare(compare.filter(x => x !== k))}><X size={13} /></button></span>) : <small>Añade de 2 a {MAX_COMPARE} productos. Se consultan juntos en una sola petición.</small>}</div>}
+      <div className="search-examples"><span>Prueba con:</span>{(mode === 'uno' ? ['impresora epson', 'ps5', 'l3350'] : ['impresora epson', 'impresora hp', 'impresora']).map(t => <button key={t} type="button" onClick={() => (mode === 'uno' ? (setQuery(t), void analyze([t], false)) : addCompare(t))}>{t}</button>)}</div>
+      {!connected && <div className="report-note"><Sparkles size={18} /><p><strong>Modo ejemplo.</strong> El servidor de demanda aún no está conectado. Se muestran los datos reales de la prueba en DataForSEO (nov 2025 – oct 2026) solo para los productos de esa prueba: ps5, impresora epson, impresora hp, l3350, laptop gamer, memoria ram…</p></div>}
+      {needsCode && <form className="access-code" onSubmit={e => {e.preventDefault(); if (codeDraft.trim()) {localStorage.setItem(CODE_KEY, codeDraft.trim()); setCode(codeDraft.trim()); setCodeDraft('');}}}><KeyRound size={18} /><label>Código de acceso del buscador<input type="password" autoComplete="current-password" value={codeDraft} onChange={e => setCodeDraft(e.target.value)} placeholder="El ACCESS_CODE que guardaste en Cloudflare" /></label><button className="btn primary" disabled={!codeDraft.trim()}>Guardar</button></form>}
+      {error && <div className="notice error demand-error" role="alert"><AlertCircle size={18} /><span>{error}</span><button aria-label="Cerrar error" onClick={() => setError('')}><X size={16} /></button></div>}
+    </section>
+
+    {single && s && <section className="product-report">
+      <div className="report-heading"><div><span className="section-eyebrow">INFORME DE DEMANDA · RD{result?.demo ? ' · EJEMPLO' : ''}</span><h2>«{single.keyword}»</h2><p>Búsquedas mensuales en Google desde República Dominicana{single.cached ? ' · resultado guardado (sin costo)' : ''}</p></div>
+        <div className="heading-actions"><button className="btn" onClick={() => {setCompare([single.keyword]); setMode('comparar');}}><GitCompare size={16} />Comparar con…</button></div></div>
+      <div className="demand-cards">
+        <article className="metric"><div className="metric-top"><span>Último mes{lastPoint ? ' (' + monthLabel(lastPoint) + ')' : ''}</span><Search size={18} /></div><strong>{fmt(s.last)}</strong><p>búsquedas en Google RD</p></article>
+        <article className="metric"><div className="metric-top"><span>Media de 12 meses</span><CalendarDays size={18} /></div><strong>{fmt(s.average)}</strong><p>búsquedas al mes</p></article>
+        <article className="metric"><div className="metric-top"><span>Tendencia</span><TrendingUp size={18} /></div><strong><TrendText s={s} /></strong><p>últimos 3 meses frente a los 3 anteriores</p></article>
+        <article className="metric"><div className="metric-top"><span>Mejor mes</span><CalendarDays size={18} /></div><strong>{s.bestMonth ? monthLabel(s.bestMonth) : '—'}</strong><p>{s.bestMonth ? fmt(s.bestMonth.volume) + ' búsquedas' : 'Sin datos'}</p></article>
+        <article className="metric"><div className="metric-top"><span>Nivel</span><Sparkles size={18} /></div><strong><span className={'badge big ' + LEVEL[s.level].tone}>{LEVEL[s.level].label}</span></strong><p>alta ≥ 1,000 · media 100–999 · baja &lt; 100</p></article>
+      </div>
+      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">ÚLTIMOS 12 MESES</span><h2>Evolución de las búsquedas</h2></div></div><Chart items={[single]} /></article>
+      <article className="panel">
+        <div className="panel-header"><div><span className="section-eyebrow">FORMAS DE BUSCARLO</span><h2>Variantes y productos relacionados</h2></div>
+          {!related && <button className="btn" disabled={relatedBusy} onClick={() => void loadRelated(single.keyword)}>{relatedBusy ? <Loader2 size={16} className="spin" /> : <Sparkles size={16} />}Buscar variantes</button>}</div>
+        {related && result?.demo && <p className="helper padded">Modo ejemplo: se muestran los demás productos de la prueba. Con el servidor conectado aparecerán las variantes reales de esta búsqueda.</p>}
+        {related ? <VariantsTable items={related.items} onAnalyze={k => {setQuery(k); void analyze([k], false);}} onCompare={k => {setCompare(c => [...new Set([single.keyword, ...c, k])].slice(0, MAX_COMPARE)); setMode('comparar');}} /> : <p className="helper padded">Muestra hasta 30 búsquedas relacionadas con su volumen. Cada consulta nueva cuesta unos centavos; las repetidas salen de la caché.</p>}
+      </article>
+      <Notes />
+    </section>}
+
+    {result?.compare && <section className="product-report">
+      <div className="report-heading"><div><span className="section-eyebrow">COMPARACIÓN · RD{result.demo ? ' · EJEMPLO' : ''}</span><h2>{result.items.map(i => i.keyword).join(' vs ')}</h2><p>Búsquedas mensuales en Google desde República Dominicana</p></div></div>
+      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">ÚLTIMOS 12 MESES</span><h2>¿Cuál se busca más?</h2></div></div><Chart items={result.items} /></article>
+      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">RANKING</span><h2>Resumen por producto</h2></div></div><VariantsTable items={[...result.items].sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1))} colors={result.items.map(i => i.keyword)} onAnalyze={k => {setMode('uno'); setQuery(k); void analyze([k], false);}} /></article>
+      <Notes />
+    </section>}
+
+    {!result && <section className="panel demand-empty"><div className="empty"><div className="empty-icon"><TrendingUp size={24} /></div><h3>Escribe un producto para ver su demanda</h3><p>Verás cuántas veces se busca al mes en Google desde RD, si sube o baja, su mejor mes y sus variantes. Con «Comparar» puedes enfrentar hasta {MAX_COMPARE} productos en la misma gráfica.</p></div></section>}
+  </div>;
+}
+
+function VariantsTable({items, onAnalyze, onCompare, colors}: {items: Item[]; onAnalyze: (k: string) => void; onCompare?: (k: string) => void; colors?: string[]}) {
+  if (!items.length) return <div className="empty"><h3>Sin variantes</h3><p>Google no devolvió búsquedas relacionadas para RD.</p></div>;
+  return <div className="table-wrap"><table className="demand-table"><thead><tr><th>Búsqueda</th><th>Búsquedas / mes</th><th>Tendencia</th><th>Nivel</th><th>12 meses</th><th /></tr></thead><tbody>
+    {items.map(it => {
+      const s = summarize(it), color = colors ? COLORS[colors.indexOf(it.keyword) % COLORS.length] : COLORS[0];
+      return <tr key={it.keyword}><td><strong>{colors && <i className="dot" style={{background: color}} />}{it.keyword}</strong></td><td>{fmt(it.searchVolume)}</td><td><TrendText s={s} /></td><td><span className={'badge ' + LEVEL[s.level].tone}>{LEVEL[s.level].label}</span></td><td><Spark item={it} color={color} /></td>
+        <td className="row-actions"><button className="btn subtle" onClick={() => onAnalyze(it.keyword)}>Analizar</button>{onCompare && <button className="btn subtle" onClick={() => onCompare(it.keyword)}><GitCompare size={14} />Comparar</button>}</td></tr>;
+    })}
+  </tbody></table></div>;
+}
+
+function Notes() {
+  return <div className="report-note"><AlertCircle size={18} /><p>Búsquedas mensuales en Google desde RD, <strong>redondeadas por Google</strong> (10, 20, 30… 1,000, 1,300…). No son personas ni ventas. Las variantes casi idénticas («pc gamer» y «pc gaming») comparten el mismo dato: <strong>no se suman</strong>. Fuente: DataForSEO · Google Ads.</p></div>;
+}

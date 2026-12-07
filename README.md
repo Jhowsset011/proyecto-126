@@ -2,6 +2,10 @@
 
 Aplicación que se ejecuta directamente en **https://jhowsset011.github.io/proyecto-126/**, sin redirigir ni cargar la aplicación de otro alojamiento.
 
+## Demanda en Google (DataForSEO)
+
+Pantalla principal: búsquedas mensuales en Google desde RD, tendencia de 12 meses, mejor mes, nivel de demanda, variantes y comparación de hasta 5 productos. Los datos llegan desde el servidor `demand-api/` (Cloudflare Worker), que guarda las credenciales de DataForSEO; la página nunca las contiene. Sin `VITE_DEMAND_API_URL` la pantalla funciona en modo ejemplo con los datos reales de la prueba de `tests/fixtures/`. Ver `demand-api/README.md`.
+
 ## Buscador por producto
 
 El buscador acepta marcas, modelos o frases como «monitor MSI» e «impresora Epson». Cada consulta guarda un informe con sugerencias reales de Google y su clasificación lingüística. El catálogo y el tráfico de KODEX no intervienen en ese informe.

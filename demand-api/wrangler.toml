@@ -1,0 +1,17 @@
+# Servidor del buscador de demanda (Cloudflare Workers).
+# Los secretos DATAFORSEO_LOGIN, DATAFORSEO_PASSWORD y ACCESS_CODE se guardan en el panel de
+# Cloudflare (Settings → Variables and Secrets) y NUNCA en este archivo.
+name = "kodex-demand-api"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+[vars]
+# Límite de gasto en DataForSEO por día (USD). Al alcanzarlo, el servidor deja de consultar hasta el día siguiente (UTC).
+DAILY_BUDGET_USD = "1"
+# Orígenes que pueden usar el servidor, separados por comas.
+ALLOWED_ORIGINS = "https://jhowsset011.github.io"
+
+[[kv_namespaces]]
+binding = "DEMAND_CACHE"
+# Sustituir por el Namespace ID del KV "DEMAND_CACHE" creado en Cloudflare (no es secreto).
+id = "PENDIENTE_NAMESPACE_ID"

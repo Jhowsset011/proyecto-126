@@ -1,12 +1,10 @@
-import {useState} from 'react';
-import {AlertCircle, ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, GitCompare, KeyRound, Loader2, Plus, Search, Sparkles, TrendingUp, X} from 'lucide-react';
+import {useEffect, useState} from 'react';
+import {AlertCircle, History, ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, GitCompare, Loader2, Plus, Search, Sparkles, TrendingUp, X} from 'lucide-react';
 import {MAX_COMPARE, monthLabel, normalizeKeyword, parseDataForSeo, summarize, type DemandItem, type DemandSummary} from '../lib/demand';
 import sample from '../tests/fixtures/search_volume_do.json';
-import {localCall} from './runtime';
+import {apiFetch, serverMode} from './auth';
 import {COLORS, CpcChart, HBars, IntentChart, SeasonChart, Spark, TrendChart, fmt} from './DemandCharts';
 
-const API = String(import.meta.env.VITE_DEMAND_API_URL ?? '').replace(/\/+$/, '');
-const CODE_KEY = 'kodex-demand-access-code';
 const LEVEL: Record<DemandSummary['level'], {label: string; tone: string}> = {alta: {label: 'Demanda alta', tone: 'mint'}, media: {label: 'Demanda media', tone: 'amber'}, baja: {label: 'Demanda baja', tone: 'muted'}, sin_datos: {label: 'Sin datos', tone: 'muted'}};
 
 type Item = DemandItem & {cached?: boolean};
@@ -22,28 +20,11 @@ function TrendText({s}: {s: DemandSummary}) {
   return <span className={'trend ' + s.trend}><Icon size={15} />{s.trendPct > 0 ? '+' : ''}{fmt(s.trendPct)}%</span>;
 }
 
-export function DemandView({onSaved}: {onSaved: () => void}) {
+export function DemandView() {
   const [query, setQuery] = useState(''), [compare, setCompare] = useState<string[]>([]), [mode, setMode] = useState<'uno' | 'comparar'>('uno');
   const [result, setResult] = useState<Result | null>(null), [related, setRelated] = useState<Related | null>(null);
   const [busy, setBusy] = useState(false), [relatedBusy, setRelatedBusy] = useState(false), [error, setError] = useState('');
-  const [code, setCode] = useState(() => (typeof localStorage === 'undefined' ? '' : localStorage.getItem(CODE_KEY) ?? '')), [codeDraft, setCodeDraft] = useState('');
-  const connected = !!API, needsCode = connected && !code;
-
-  async function api<T>(path: string, body: unknown): Promise<T> {
-    let res: Response;
-    try {
-      res = await fetch(API + path, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Access-Code': code}, body: JSON.stringify(body), credentials: 'omit', signal: AbortSignal.timeout(60000)});
-    } catch {
-      throw new Error('No se pudo conectar con el servidor de demanda. Revisa tu conexión.');
-    }
-    const data = (await res.json().catch(() => ({}))) as {error?: string};
-    if (res.status === 401) {
-      localStorage.removeItem(CODE_KEY);
-      setCode('');
-    }
-    if (!res.ok) throw new Error(data.error ?? 'Error del servidor (' + res.status + ').');
-    return data as T;
-  }
+  const connected = serverMode, [historyKey, setHistoryKey] = useState(0);
 
   async function analyze(keywords: string[], asCompare: boolean) {
     const list = [...new Set(keywords.map(normalizeKeyword).filter(k => k.length >= 2))];
@@ -55,12 +36,9 @@ export function DemandView({onSaved}: {onSaved: () => void}) {
     setError('');
     setRelated(null);
     try {
-      const items = connected ? (await api<{items: Item[]}>('/api/volume', {keywords: list})).items : demo(list);
+      const items = connected ? (await apiFetch<{items: Item[]}>('/api/volume', {keywords: list, compare: asCompare})).items : demo(list);
       setResult({items, compare: asCompare, demo: !connected});
-      if (connected) {
-        await localCall('demand', {keywords: list, compare: asCompare, items});
-        onSaved();
-      }
+      if (connected) setHistoryKey(k => k + 1);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -72,7 +50,7 @@ export function DemandView({onSaved}: {onSaved: () => void}) {
     setRelatedBusy(true);
     setError('');
     try {
-      if (connected) setRelated(await api<Related>('/api/related', {keyword}));
+      if (connected) setRelated(await apiFetch<Related>('/api/related', {keyword}));
       else setRelated({keyword, items: [...demoItems].filter(i => i.keyword !== keyword).sort((a, b) => (b.searchVolume ?? 0) - (a.searchVolume ?? 0)).slice(0, 12)});
     } catch (e) {
       setError((e as Error).message);
@@ -118,12 +96,11 @@ export function DemandView({onSaved}: {onSaved: () => void}) {
         <Search size={20} />
         <input aria-label="Producto, marca o modelo" placeholder={mode === 'uno' ? 'impresora epson, ps5, laptop gamer…' : 'Añade productos para comparar…'} value={query} maxLength={80} onChange={e => setQuery(e.target.value)} />
         {mode === 'comparar' && <button type="button" className="btn" disabled={!query.trim() || compare.length >= MAX_COMPARE} onClick={() => addCompare(query)}><Plus size={16} />Añadir</button>}
-        <button className="btn primary" disabled={busy || needsCode || (mode === 'comparar' ? !compare.length && !query.trim() : !query.trim())}>{busy ? <Loader2 size={17} className="spin" /> : <TrendingUp size={17} />}{mode === 'uno' ? 'Analizar' : 'Comparar'}</button>
+        <button className="btn primary" disabled={busy || (mode === 'comparar' ? !compare.length && !query.trim() : !query.trim())}>{busy ? <Loader2 size={17} className="spin" /> : <TrendingUp size={17} />}{mode === 'uno' ? 'Analizar' : 'Comparar'}</button>
       </form>
       {mode === 'comparar' && <div className="compare-chips">{compare.length ? compare.map((k, i) => <span key={k}><i style={{background: COLORS[i]}} />{k}<button aria-label={'Quitar ' + k} onClick={() => setCompare(compare.filter(x => x !== k))}><X size={13} /></button></span>) : <small>Añade de 2 a {MAX_COMPARE} productos. Se consultan juntos en una sola petición.</small>}</div>}
       <div className="search-examples"><span>Prueba con:</span>{(mode === 'uno' ? ['impresora epson', 'ps5', 'l3350'] : ['impresora epson', 'impresora hp', 'impresora']).map(t => <button key={t} type="button" onClick={() => (mode === 'uno' ? (setQuery(t), void analyze([t], false)) : addCompare(t))}>{t}</button>)}</div>
-      {!connected && <div className="report-note"><Sparkles size={18} /><p><strong>Modo ejemplo.</strong> El servidor de demanda aún no está conectado. Se muestran los datos reales de la prueba en DataForSEO (nov 2025 – oct 2026) solo para los productos de esa prueba: ps5, impresora epson, impresora hp, l3350, laptop gamer, memoria ram…</p></div>}
-      {needsCode && <form className="access-code" onSubmit={e => {e.preventDefault(); if (codeDraft.trim()) {localStorage.setItem(CODE_KEY, codeDraft.trim()); setCode(codeDraft.trim()); setCodeDraft('');}}}><KeyRound size={18} /><label>Código de acceso del buscador<input type="password" autoComplete="current-password" value={codeDraft} onChange={e => setCodeDraft(e.target.value)} placeholder="El ACCESS_CODE que guardaste en Cloudflare" /></label><button className="btn primary" disabled={!codeDraft.trim()}>Guardar</button></form>}
+      {!connected && <div className="report-note"><Sparkles size={18} /><p><strong>Modo ejemplo.</strong> Esta versión pública no consulta DataForSEO. Se muestran los datos reales de la prueba en DataForSEO (nov 2025 – oct 2026) solo para los productos de esa prueba: ps5, impresora epson, impresora hp, l3350, laptop gamer, memoria ram…</p></div>}
       {error && <div className="notice error demand-error" role="alert"><AlertCircle size={18} /><span>{error}</span><button aria-label="Cerrar error" onClick={() => setError('')}><X size={16} /></button></div>}
     </section>
 
@@ -169,6 +146,7 @@ export function DemandView({onSaved}: {onSaved: () => void}) {
       <Notes />
     </section>}
 
+    {connected && <TeamHistory key={historyKey} onOpen={(items, asCompare) => {setRelated(null); setResult({items, compare: asCompare}); setMode(asCompare ? 'comparar' : 'uno'); window.scrollTo({top: 0, behavior: 'smooth'});}} />}
     {!result && <section className="panel demand-empty"><div className="empty"><div className="empty-icon"><TrendingUp size={24} /></div><h3>Escribe un producto para ver su demanda</h3><p>Verás cuántas veces se busca al mes en Google desde RD, si sube o baja, su mejor mes y sus variantes. Con «Comparar» puedes enfrentar hasta {MAX_COMPARE} productos en la misma gráfica.</p></div></section>}
   </div>;
 }
@@ -187,4 +165,24 @@ function VariantsTable({items, onAnalyze, onCompare, colors}: {items: Item[]; on
 
 function Notes() {
   return <div className="report-note"><AlertCircle size={18} /><p>Búsquedas mensuales en Google desde RD, <strong>redondeadas por Google</strong> (10, 20, 30… 1,000, 1,300…). No son personas ni ventas. Las variantes casi idénticas («pc gamer» y «pc gaming») comparten el mismo dato: <strong>no se suman</strong>. Fuente: DataForSEO · Google Ads.</p></div>;
+}
+
+type SavedSearch = {id: number; keywords: string[]; compare: boolean; items: Item[]; createdAt: string; userName: string};
+function TeamHistory({onOpen}: {onOpen: (items: Item[], compare: boolean) => void}) {
+  const [data, setData] = useState<{total: number; items: SavedSearch[]} | null>(null), [offset, setOffset] = useState(0), [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    apiFetch<{total: number; items: SavedSearch[]}>('/api/history?offset=' + offset).then(d => {if (live) setData(d);}, e => {if (live) setError((e as Error).message);});
+    return () => {live = false;};
+  }, [offset]);
+  if (error) return <section className="panel"><div className="notice error demand-error" role="alert"><AlertCircle size={17} /><span>{error}</span></div></section>;
+  if (!data?.items.length) return null;
+  return <section className="panel">
+    <div className="panel-header"><div><span className="section-eyebrow">HISTORIAL DEL EQUIPO</span><h2>Búsquedas recientes <span className="count-tag">{data.total}</span></h2></div><History size={21} className="mint-text" /></div>
+    <div className="table-wrap"><table className="demand-table"><thead><tr><th>Búsqueda</th><th>Búsquedas / mes</th><th>Quién</th><th>Cuándo</th><th /></tr></thead><tbody>
+      {data.items.map(h => <tr key={h.id}><td><strong>{h.compare ? <GitCompare size={14} /> : <Search size={14} />}{h.keywords.join(' vs ')}</strong></td><td>{h.items.map(i => fmt(i.searchVolume)).join(' · ')}</td><td>{h.userName}</td><td>{new Date(h.createdAt).toLocaleString('es-DO', {timeZone: 'America/Santo_Domingo', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'})}</td><td className="row-actions"><button className="btn subtle" onClick={() => onOpen(h.items, h.compare)}>Ver de nuevo</button></td></tr>)}
+    </tbody></table></div>
+    {data.total > 20 && <div className="pagination"><span>{offset + 1}–{offset + data.items.length} de {data.total}</span><button className="btn" disabled={!offset} onClick={() => setOffset(Math.max(0, offset - 20))}>Anterior</button><button className="btn" disabled={offset + 20 >= data.total} onClick={() => setOffset(offset + 20)}>Siguiente</button></div>}
+    <p className="helper padded">«Ver de nuevo» muestra el resultado guardado sin coste. Los datos se renuevan al buscar otra vez cuando pasan 7 días.</p>
+  </section>;
 }

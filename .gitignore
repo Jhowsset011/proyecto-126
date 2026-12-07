@@ -11,6 +11,7 @@
 
 # Generated builds and framework state
 /dist/
+/dist-app/
 /.next/
 /.vinext/
 /out/
@@ -49,3 +50,4 @@ yarn-error.log*
 *.db
 *.db-shm
 *.db-wal
+.wrangler/

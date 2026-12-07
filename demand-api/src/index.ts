@@ -1,63 +1,51 @@
-// Servidor del buscador de demanda: guarda las credenciales de DataForSEO, protege el gasto y cachea resultados.
+// KODEX Radar en Cloudflare: sirve la página, gestiona el login y consulta DataForSEO de forma segura.
 import {DO_LOCATION_CODE, MAX_KEYWORDS, cleanKeywords, normalizeKeyword, parseDataForSeo, type DemandItem} from '../../lib/demand';
+import {clearFailures, createSession, hashPassword, recordFailure, sessionCookie, sessionUser, tooManyAttempts, sameSecret, validateName, validatePassword, validateUsername, verifyPassword} from './auth';
+import {addSpend, cacheGet, cachePut, ensureSchema, listSearches, publicUser, saveSearch, spentToday, type UserRow} from './db';
 
 export interface Env {
-  DEMAND_CACHE: KVNamespace;
+  DB: D1Database;
+  ASSETS?: Fetcher;
   DATAFORSEO_LOGIN?: string;
   DATAFORSEO_PASSWORD?: string;
-  ACCESS_CODE?: string;
+  SETUP_CODE?: string;
   DAILY_BUDGET_USD?: string;
-  ALLOWED_ORIGINS?: string;
 }
 
 const API = 'https://api.dataforseo.com/v3/keywords_data/google_ads';
-const CACHE_TTL = 7 * 24 * 3600;
-const CACHE_VERSION = 'v1';
 const MAX_BODY = 8 * 1024;
 const RELATED_LIMIT = 30;
 
-class HttpError extends Error {
+export class HttpError extends Error {
   constructor(public status: number, message: string) {
     super(message);
   }
 }
 
-function corsHeaders(origin: string | null, env: Env): Record<string, string> {
-  const allowed = (env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean);
-  if (!origin || !allowed.includes(origin)) return {};
-  return {'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Access-Code', 'Access-Control-Max-Age': '86400', Vary: 'Origin'};
+const SECURITY_HEADERS = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin'};
+const json = (data: unknown, status = 200, extra: Record<string, string> = {}) =>
+  new Response(JSON.stringify(data), {status, headers: {'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS, ...extra}});
+
+async function readBody(request: Request): Promise<Record<string, unknown>> {
+  const text = await request.text();
+  if (text.length > MAX_BODY) throw new HttpError(413, 'Solicitud demasiado grande.');
+  try {
+    const body = JSON.parse(text || '{}');
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error();
+    return body;
+  } catch {
+    throw new HttpError(400, 'JSON inválido.');
+  }
 }
 
-const json = (data: unknown, status: number, cors: Record<string, string>) =>
-  new Response(JSON.stringify(data), {status, headers: {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...cors}});
-
-// Comparación en tiempo constante para el código de acceso.
-function sameSecret(a: string, b: string): boolean {
-  const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b);
-  let diff = x.length ^ y.length;
-  for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
-  return diff === 0;
-}
-
-const today = () => new Date().toISOString().slice(0, 10);
-const spendKey = () => `spend:${today()}`;
-
-async function spentToday(env: Env): Promise<number> {
-  return Number(await env.DEMAND_CACHE.get(spendKey())) || 0;
-}
-
-async function addSpend(env: Env, cost: number) {
-  if (!cost) return;
-  const total = (await spentToday(env)) + cost;
-  await env.DEMAND_CACHE.put(spendKey(), String(Math.round(total * 10000) / 10000), {expirationTtl: 3 * 24 * 3600});
-}
-
+// ---------- DataForSEO ----------
 async function ensureBudget(env: Env) {
   const budget = Number(env.DAILY_BUDGET_USD ?? '1');
-  if ((await spentToday(env)) >= budget) throw new HttpError(429, `Se alcanzó el límite de gasto diario (${budget} USD). Vuelve a intentarlo mañana o sube el límite en Cloudflare.`);
+  if ((await spentToday(env.DB)) >= budget) throw new HttpError(429, `Se alcanzó el límite de gasto diario (${budget} USD). Vuelve a intentarlo mañana o sube el límite en Cloudflare.`);
 }
 
 async function callDataForSeo(env: Env, endpoint: 'search_volume' | 'keywords_for_keywords', task: Record<string, unknown>) {
+  if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new HttpError(500, 'Faltan las credenciales de DataForSEO en Cloudflare (DATAFORSEO_LOGIN y DATAFORSEO_PASSWORD).');
   await ensureBudget(env);
   let res: Response;
   try {
@@ -75,69 +63,178 @@ async function callDataForSeo(env: Env, endpoint: 'search_volume' | 'keywords_fo
   if (!res.ok) throw new HttpError(502, `DataForSEO respondió con error HTTP ${res.status}.`);
   try {
     const parsed = parseDataForSeo(await res.json());
-    await addSpend(env, parsed.cost);
+    await addSpend(env.DB, parsed.cost);
     return parsed.items;
   } catch (e) {
-    await addSpend(env, Number((e as {cost?: number}).cost) || 0);
+    await addSpend(env.DB, Number((e as {cost?: number}).cost) || 0);
     throw new HttpError(502, (e as Error).message);
   }
 }
 
 const emptyItem = (keyword: string): DemandItem => ({keyword, searchVolume: null, competition: null, cpc: null, monthly: []});
 
-async function volume(env: Env, body: Record<string, unknown>) {
+async function volume(env: Env, user: UserRow, body: Record<string, unknown>) {
   const keywords = cleanKeywords(body.keywords, MAX_KEYWORDS);
-  const cached = await Promise.all(keywords.map(k => env.DEMAND_CACHE.get<DemandItem>(`${CACHE_VERSION}:vol:${k}`, 'json')));
+  const cached = await Promise.all(keywords.map(k => cacheGet<DemandItem>(env.DB, 'vol', k)));
   const missing = keywords.filter((_, i) => !cached[i]);
   const fresh = new Map<string, DemandItem>();
   if (missing.length) {
     for (const item of await callDataForSeo(env, 'search_volume', {keywords: missing})) fresh.set(item.keyword, item);
-    // También se cachean las palabras sin datos, para no pagar otra vez por ellas.
-    await Promise.all(missing.map(k => env.DEMAND_CACHE.put(`${CACHE_VERSION}:vol:${k}`, JSON.stringify(fresh.get(k) ?? emptyItem(k)), {expirationTtl: CACHE_TTL})));
+    // También se guardan las palabras sin datos, para no pagar otra vez por ellas.
+    await cachePut(env.DB, 'vol', missing.map(k => [k, fresh.get(k) ?? emptyItem(k)]));
   }
-  return {items: keywords.map((k, i) => ({...(cached[i] ?? fresh.get(k) ?? emptyItem(k)), cached: !!cached[i]}))};
+  const items = keywords.map((k, i) => ({...(cached[i] ?? fresh.get(k) ?? emptyItem(k)), cached: !!cached[i]}));
+  await saveSearch(env.DB, user.id, keywords, body.compare === true, items);
+  return {items};
 }
 
 async function related(env: Env, body: Record<string, unknown>) {
   const keyword = normalizeKeyword(body.keyword);
   if (keyword.length < 2 || keyword.length > 80) throw new HttpError(400, 'Escribe un producto de entre 2 y 80 caracteres.');
-  const key = `${CACHE_VERSION}:rel:${keyword}`;
-  const hit = await env.DEMAND_CACHE.get<DemandItem[]>(key, 'json');
+  const hit = await cacheGet<DemandItem[]>(env.DB, 'rel', keyword);
   if (hit) return {keyword, items: hit, cached: true};
   const items = (await callDataForSeo(env, 'keywords_for_keywords', {keywords: [keyword], sort_by: 'search_volume'}))
     .sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1))
     .slice(0, RELATED_LIMIT);
-  await env.DEMAND_CACHE.put(key, JSON.stringify(items), {expirationTtl: CACHE_TTL});
+  await cachePut(env.DB, 'rel', [[keyword, items]]);
   return {keyword, items, cached: false};
+}
+
+// ---------- Usuarios ----------
+const countUsers = async (db: D1Database) => (await db.prepare('SELECT COUNT(*) AS n FROM users').first<{n: number}>())?.n ?? 0;
+
+async function insertUser(db: D1Database, body: Record<string, unknown>, role: 'admin' | 'member', mustChange: boolean) {
+  const username = validateUsername(body.username), name = validateName(body.name), password = validatePassword(body.password);
+  if (await db.prepare('SELECT 1 FROM users WHERE username = ?').bind(username).first()) throw new HttpError(409, 'Ese usuario ya existe.');
+  const {hash, salt, iterations} = await hashPassword(password);
+  const row = await db.prepare('INSERT INTO users (username, name, role, password_hash, salt, iterations, active, must_change, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?) RETURNING *')
+    .bind(username, name, role, hash, salt, iterations, mustChange ? 1 : 0, new Date().toISOString()).first<UserRow>();
+  return row!;
+}
+
+const DUMMY = {password_hash: '0'.repeat(64), salt: '00'.repeat(16), iterations: 60000};
+
+async function login(env: Env, request: Request, body: Record<string, unknown>) {
+  const username = String(body.username ?? '').trim().toLowerCase().slice(0, 32), password = String(body.password ?? '').slice(0, 128);
+  const keys = ['u:' + username, 'ip:' + (request.headers.get('CF-Connecting-IP') ?? 'local')];
+  if (await tooManyAttempts(env.DB, keys)) throw new HttpError(429, 'Demasiados intentos fallidos. Espera 15 minutos e inténtalo de nuevo.');
+  const user = username ? await env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(username).first<UserRow>() : null;
+  const ok = await verifyPassword(password, user ?? DUMMY); // se calcula igual aunque el usuario no exista
+  if (!user || !ok || !user.active) {
+    await recordFailure(env.DB, keys);
+    throw new HttpError(401, 'Usuario o contraseña incorrectos.');
+  }
+  await clearFailures(env.DB, keys);
+  await env.DB.prepare('UPDATE users SET last_login = ? WHERE id = ?').bind(new Date().toISOString(), user.id).run();
+  const token = await createSession(env.DB, user.id);
+  return json({user: publicUser(user)}, 200, {'Set-Cookie': sessionCookie(token)});
+}
+
+async function changePassword(env: Env, user: UserRow, tokenHash: string, body: Record<string, unknown>) {
+  if (!(await verifyPassword(String(body.current ?? ''), user))) throw new HttpError(400, 'La contraseña actual no es correcta.');
+  const next = validatePassword(body.next);
+  if (next === body.current) throw new HttpError(400, 'La nueva contraseña debe ser distinta de la actual.');
+  const {hash, salt, iterations} = await hashPassword(next);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE users SET password_hash = ?, salt = ?, iterations = ?, must_change = 0 WHERE id = ?').bind(hash, salt, iterations, user.id),
+    env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').bind(user.id, tokenHash),
+  ]);
+  return {ok: true};
+}
+
+async function updateUser(env: Env, admin: UserRow, id: number, body: Record<string, unknown>) {
+  const target = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first<UserRow>();
+  if (!target) throw new HttpError(404, 'Usuario no encontrado.');
+  const stmts: D1PreparedStatement[] = [];
+  let revoke = false;
+  if (body.active !== undefined) {
+    if (target.id === admin.id) throw new HttpError(400, 'No puedes desactivar tu propia cuenta.');
+    stmts.push(env.DB.prepare('UPDATE users SET active = ? WHERE id = ?').bind(body.active ? 1 : 0, id));
+    revoke ||= !body.active;
+  }
+  if (body.role !== undefined) {
+    if (!['admin', 'member'].includes(String(body.role))) throw new HttpError(400, 'Rol inválido.');
+    if (target.id === admin.id && body.role !== 'admin') throw new HttpError(400, 'No puedes quitarte el rol de administrador.');
+    stmts.push(env.DB.prepare('UPDATE users SET role = ? WHERE id = ?').bind(body.role, id));
+  }
+  if (body.password !== undefined) {
+    const {hash, salt, iterations} = await hashPassword(validatePassword(body.password));
+    stmts.push(env.DB.prepare('UPDATE users SET password_hash = ?, salt = ?, iterations = ?, must_change = 1 WHERE id = ?').bind(hash, salt, iterations, id));
+    revoke = true;
+  }
+  if (!stmts.length) throw new HttpError(400, 'No hay cambios.');
+  if (revoke) stmts.push(env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id));
+  await env.DB.batch(stmts);
+  return {user: publicUser((await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first<UserRow>())!)};
+}
+
+// ---------- Router ----------
+async function api(request: Request, env: Env, url: URL): Promise<Response> {
+  const {pathname} = url, method = request.method;
+  if (method !== 'GET') {
+    // Protección CSRF: solo peticiones JSON desde la propia página.
+    const origin = request.headers.get('Origin');
+    if (origin !== url.origin) throw new HttpError(403, 'Origen no permitido.');
+    if (!(request.headers.get('Content-Type') ?? '').startsWith('application/json')) throw new HttpError(415, 'Se esperaba JSON.');
+  }
+  await ensureSchema(env.DB);
+
+  if (pathname === '/api/session' && method === 'GET') {
+    const session = await sessionUser(env.DB, request);
+    return json({needsSetup: (await countUsers(env.DB)) === 0, user: session ? publicUser(session.user) : null});
+  }
+  if (pathname === '/api/setup' && method === 'POST') {
+    const body = await readBody(request);
+    if (!env.SETUP_CODE) throw new HttpError(500, 'Falta el secreto SETUP_CODE en Cloudflare.');
+    if ((await countUsers(env.DB)) > 0) throw new HttpError(409, 'El administrador ya fue creado.');
+    if (!sameSecret(String(body.setupCode ?? ''), env.SETUP_CODE)) throw new HttpError(401, 'Código de instalación incorrecto.');
+    const user = await insertUser(env.DB, body, 'admin', false);
+    return json({user: publicUser(user)}, 200, {'Set-Cookie': sessionCookie(await createSession(env.DB, user.id))});
+  }
+  if (pathname === '/api/login' && method === 'POST') return login(env, request, await readBody(request));
+
+  const session = await sessionUser(env.DB, request);
+  if (pathname === '/api/logout' && method === 'POST') {
+    if (session) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(session.tokenHash).run();
+    return json({ok: true}, 200, {'Set-Cookie': sessionCookie('', 0)});
+  }
+  if (!session) throw new HttpError(401, 'Inicia sesión para continuar.');
+  const {user} = session;
+  if (pathname === '/api/password' && method === 'POST') return json(await changePassword(env, user, session.tokenHash, await readBody(request)));
+  if (user.must_change) throw new HttpError(403, 'Debes cambiar tu contraseña temporal antes de continuar.');
+
+  if (pathname === '/api/volume' && method === 'POST') return json({...(await volume(env, user, await readBody(request))), spentToday: await spentToday(env.DB)});
+  if (pathname === '/api/related' && method === 'POST') return json({...(await related(env, await readBody(request))), spentToday: await spentToday(env.DB)});
+  if (pathname === '/api/history' && method === 'GET') return json(await listSearches(env.DB, Math.max(0, Number(url.searchParams.get('offset')) || 0)));
+
+  if (pathname.startsWith('/api/users')) {
+    if (user.role !== 'admin') throw new HttpError(403, 'Solo un administrador puede gestionar usuarios.');
+    if (pathname === '/api/users' && method === 'GET') {
+      const {results} = await env.DB.prepare('SELECT * FROM users ORDER BY created_at').all<UserRow>();
+      return json({users: results.map(publicUser)});
+    }
+    if (pathname === '/api/users' && method === 'POST') {
+      const body = await readBody(request);
+      return json({user: publicUser(await insertUser(env.DB, body, body.role === 'admin' ? 'admin' : 'member', true))});
+    }
+    const m = /^\/api\/users\/(\d+)$/.exec(pathname);
+    if (m && method === 'POST') return json(await updateUser(env, user, Number(m[1]), await readBody(request)));
+  }
+  throw new HttpError(404, 'Ruta no encontrada.');
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const origin = request.headers.get('Origin');
-    const cors = corsHeaders(origin, env);
-    if (request.method === 'OPTIONS') return new Response(null, {status: cors['Access-Control-Allow-Origin'] ? 204 : 403, headers: cors});
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith('/api/')) return env.ASSETS ? env.ASSETS.fetch(request) : new Response('No encontrado', {status: 404});
     try {
-      const {pathname} = new URL(request.url);
-      if (pathname === '/' && request.method === 'GET') return json({ok: true, service: 'kodex-demand-api'}, 200, cors);
-      if (!['/api/volume', '/api/related'].includes(pathname)) throw new HttpError(404, 'Ruta no encontrada.');
-      if (request.method !== 'POST') throw new HttpError(405, 'Método no permitido.');
-      if (origin && !cors['Access-Control-Allow-Origin']) throw new HttpError(403, 'Origen no permitido.');
-      if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD || !env.ACCESS_CODE) throw new HttpError(500, 'El servidor no está configurado: faltan secretos en Cloudflare.');
-      if (!sameSecret(request.headers.get('X-Access-Code') ?? '', env.ACCESS_CODE)) throw new HttpError(401, 'Código de acceso incorrecto.');
-      const text = await request.text();
-      if (text.length > MAX_BODY) throw new HttpError(413, 'Solicitud demasiado grande.');
-      let body: Record<string, unknown>;
-      try {
-        body = JSON.parse(text || '{}');
-      } catch {
-        throw new HttpError(400, 'JSON inválido.');
-      }
-      const data = pathname === '/api/volume' ? await volume(env, body) : await related(env, body);
-      return json({...data, spentToday: await spentToday(env)}, 200, cors);
+      return await api(request, env, url);
     } catch (e) {
-      const status = e instanceof HttpError ? e.status : e instanceof Error && !(e instanceof TypeError) ? 400 : 500;
-      const message = status === 500 && !(e instanceof HttpError) ? 'Error interno del servidor.' : (e as Error).message;
-      return json({error: message}, status, cors);
+      if (e instanceof HttpError) return json({error: e.message}, e.status);
+      // Errores de validación (mensajes en español de las funciones validate*/cleanKeywords) → 400.
+      if (e instanceof Error && !(e instanceof TypeError) && !/D1|SQL/i.test(e.message)) return json({error: e.message}, 400);
+      console.error(e);
+      return json({error: 'Error interno del servidor.'}, 500);
     }
   },
 } satisfies ExportedHandler<Env>;

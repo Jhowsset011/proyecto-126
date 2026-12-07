@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {build} from 'esbuild';
+import {DatabaseSync} from 'node:sqlite';
 
 async function load(entry) {
   const out = await build({entryPoints: [new URL(entry, import.meta.url).pathname], bundle: true, format: 'esm', platform: 'neutral', write: false, logLevel: 'silent'});
@@ -48,61 +49,133 @@ test('errores de DataForSEO se informan en español', () => {
   assert.throws(() => D.parseDataForSeo({status_code: 20000, tasks: [{status_code: 40501, status_message: 'Invalid Field', cost: 0}]}), /no pudo completar/);
 });
 
-// ---- Servidor (Cloudflare Worker) con KV y fetch simulados ----
-const ORIGIN = 'https://jhowsset011.github.io';
+// ---- Servidor (Cloudflare Worker) con D1 simulado sobre SQLite real ----
+function fakeD1() {
+  const db = new DatabaseSync(':memory:');
+  const stmt = (sql, params = []) => ({
+    bind: (...p) => stmt(sql, p),
+    first: async () => db.prepare(sql).get(...params) ?? null,
+    all: async () => ({results: db.prepare(sql).all(...params)}),
+    run: async () => (db.prepare(sql).run(...params), {success: true}),
+  });
+  return {prepare: sql => stmt(sql), batch: async list => {db.exec('BEGIN'); try {for (const st of list) await st.run(); db.exec('COMMIT');} catch (e) {db.exec('ROLLBACK'); throw e;}}};
+}
+
+const HOST = 'https://radar.kodex.test';
 function setup({budget = '1'} = {}) {
-  const store = new Map();
-  const kv = {
-    get: async (k, type) => (store.has(k) ? (type === 'json' ? JSON.parse(store.get(k)) : store.get(k)) : null),
-    put: async (k, v) => void store.set(k, v),
-  };
-  const env = {DEMAND_CACHE: kv, DATAFORSEO_LOGIN: 'login', DATAFORSEO_PASSWORD: 'secret', ACCESS_CODE: 'clave-123', DAILY_BUDGET_USD: budget, ALLOWED_ORIGINS: ORIGIN};
+  const env = {DB: fakeD1(), DATAFORSEO_LOGIN: 'login', DATAFORSEO_PASSWORD: 'secret', SETUP_CODE: 'instalar-123', DAILY_BUDGET_USD: budget, ASSETS: {fetch: async () => new Response('<html>app</html>')}};
   const calls = [];
   globalThis.fetch = async (url, init) => {
     calls.push({url, body: JSON.parse(init.body), auth: init.headers.Authorization});
     return new Response(JSON.stringify(fixture), {status: 200});
   };
-  const send = (path, body, {code = 'clave-123', origin = ORIGIN} = {}) =>
-    worker.fetch(new Request('https://api.example' + path, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Access-Code': code, Origin: origin}, body: JSON.stringify(body)}), env);
-  return {env, store, calls, send};
+  // Cliente con su propia cookie de sesión.
+  const client = () => {
+    let cookie = '';
+    const send = async (path, body, {origin = HOST, method} = {}) => {
+      const headers = {Cookie: cookie};
+      if (body !== undefined) Object.assign(headers, {'Content-Type': 'application/json', ...(origin ? {Origin: origin} : {})});
+      const res = await worker.fetch(new Request(HOST + path, {method: method ?? (body === undefined ? 'GET' : 'POST'), headers, body: body === undefined ? undefined : JSON.stringify(body)}), env);
+      const set = res.headers.get('Set-Cookie');
+      if (set) cookie = set.split(';')[0];
+      return {status: res.status, data: await res.json().catch(() => null), setCookie: set};
+    };
+    return {send, get cookie() {return cookie;}};
+  };
+  return {env, calls, client};
 }
 
-test('servidor: consulta, cachea y no vuelve a pagar', async () => {
-  const {calls, send, store} = setup();
-  let res = await send('/api/volume', {keywords: ['PS5', 'impresora epson', 'producto inexistente']});
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get('Access-Control-Allow-Origin'), ORIGIN);
-  let data = await res.json();
+async function withAdmin(opts) {
+  const ctx = setup(opts), admin = ctx.client();
+  const r = await admin.send('/api/setup', {setupCode: 'instalar-123', name: 'Jhowsse', username: 'jhowsse', password: 'clave segura 2026'});
+  assert.equal(r.status, 200);
+  return {...ctx, admin};
+}
+
+test('instalación: el primer administrador exige el código y solo se crea una vez', async () => {
+  const {client} = setup(), c = client();
+  assert.deepEqual((await c.send('/api/session')).data, {needsSetup: true, user: null});
+  assert.equal((await c.send('/api/setup', {setupCode: 'mal', name: 'X', username: 'xx1', password: 'clave segura 2026'})).status, 401);
+  assert.equal((await c.send('/api/setup', {setupCode: 'instalar-123', name: 'Jhowsse', username: 'jhowsse', password: 'corta1'})).status, 400);
+  const ok = await c.send('/api/setup', {setupCode: 'instalar-123', name: 'Jhowsse', username: 'Jhowsse', password: 'clave segura 2026'});
+  assert.equal(ok.status, 200);
+  assert.match(ok.setCookie, /HttpOnly; Secure; SameSite=Strict/);
+  assert.equal(ok.data.user.role, 'admin');
+  assert.equal(ok.data.user.username, 'jhowsse');
+  assert.equal((await c.send('/api/session')).data.user.name, 'Jhowsse');
+  assert.equal((await client().send('/api/setup', {setupCode: 'instalar-123', name: 'Otro', username: 'otro', password: 'clave segura 2026'})).status, 409);
+});
+
+test('login: contraseña incorrecta, bloqueo tras 5 intentos y cierre de sesión', async () => {
+  const {client} = await withAdmin(), c = client();
+  assert.equal((await c.send('/api/login', {username: 'jhowsse', password: 'mala'})).status, 401);
+  assert.equal((await c.send('/api/login', {username: 'nadie', password: 'mala'})).data.error, 'Usuario o contraseña incorrectos.');
+  const good = await c.send('/api/login', {username: 'jhowsse', password: 'clave segura 2026'});
+  assert.equal(good.status, 200);
+  assert.equal((await c.send('/api/logout', {})).status, 200);
+  assert.equal((await c.send('/api/session')).data.user, null, 'la sesión se borró en el servidor');
+  const d = client();
+  for (let i = 0; i < 5; i++) await d.send('/api/login', {username: 'jhowsse', password: 'mala' + i});
+  assert.equal((await d.send('/api/login', {username: 'jhowsse', password: 'clave segura 2026'})).status, 429);
+});
+
+test('protección: sin sesión no hay datos y se rechazan peticiones de otros sitios', async () => {
+  const {client, admin, calls} = await withAdmin();
+  assert.equal((await client().send('/api/volume', {keywords: ['ps5']})).status, 401);
+  assert.equal((await client().send('/api/history')).status, 401);
+  assert.equal((await admin.send('/api/volume', {keywords: ['ps5']}, {origin: 'https://otro-sitio.com'})).status, 403);
+  assert.equal((await admin.send('/api/volume', {keywords: ['ps5']}, {origin: null})).status, 403);
+  assert.equal(calls.length, 0);
+  const page = await worker.fetch(new Request(HOST + '/'), {...setup().env});
+  assert.equal(await page.text(), '<html>app</html>');
+});
+
+test('demanda: consulta, caché en D1, historial del equipo y límite diario', async () => {
+  const {admin, calls} = await withAdmin({budget: '0.1'});
+  let r = await admin.send('/api/volume', {keywords: ['PS5', 'impresora epson', 'producto inexistente'], compare: true});
+  assert.equal(r.status, 200);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].body, [{location_code: 2214, keywords: ['ps5', 'impresora epson', 'producto inexistente']}]);
   assert.equal(calls[0].auth, 'Basic ' + btoa('login:secret'));
-  assert.equal(data.items[0].searchVolume, 3600);
-  assert.equal(data.items[2].searchVolume, null);
-  assert.equal(data.spentToday, 0.09);
-  res = await send('/api/volume', {keywords: ['ps5', 'producto inexistente']});
-  data = await res.json();
+  assert.equal(r.data.items[0].searchVolume, 3600);
+  assert.equal(r.data.items[2].searchVolume, null);
+  assert.equal(r.data.spentToday, 0.09);
+  r = await admin.send('/api/volume', {keywords: ['ps5', 'producto inexistente']});
   assert.equal(calls.length, 1, 'la segunda consulta sale de la caché');
-  assert.ok(data.items.every(i => i.cached));
-  assert.ok([...store.keys()].some(k => k.startsWith('spend:')));
-});
-
-test('servidor: código de acceso, origen y límite diario', async () => {
-  const {send, calls} = setup({budget: '0.05'});
-  assert.equal((await send('/api/volume', {keywords: ['ps5']}, {code: 'mal'})).status, 401);
-  assert.equal((await send('/api/volume', {keywords: ['ps5']}, {origin: 'https://otro.com'})).status, 403);
-  assert.equal((await send('/api/volume', {keywords: ['ps5']})).status, 200); // gasta 0,09 y supera el límite de 0,05
-  const blocked = await send('/api/volume', {keywords: ['monitor aoc']});
+  assert.ok(r.data.items.every(i => i.cached));
+  const hist = (await admin.send('/api/history')).data;
+  assert.equal(hist.total, 2);
+  assert.equal(hist.items[1].userName, 'Jhowsse');
+  assert.equal(hist.items[1].compare, true);
+  r = await admin.send('/api/related', {keyword: 'impresora'});
+  assert.equal(r.status, 200, 'aún bajo el límite (0,09 < 0,1)');
+  assert.ok(calls[1].url.endsWith('/keywords_for_keywords/live'));
+  assert.ok(r.data.items.every((x, i, a) => i === 0 || (a[i - 1].searchVolume ?? -1) >= (x.searchVolume ?? -1)));
+  const blocked = await admin.send('/api/volume', {keywords: ['monitor aoc']});
   assert.equal(blocked.status, 429);
-  assert.match((await blocked.json()).error, /límite de gasto diario/);
-  assert.equal(calls.length, 1);
-  assert.equal((await send('/api/volume', {keywords: []})).status, 400);
+  assert.match(blocked.data.error, /límite de gasto diario/);
+  assert.equal((await admin.send('/api/volume', {keywords: []})).status, 400);
 });
 
-test('servidor: variantes ordenadas por volumen y limitadas', async () => {
-  const {send, calls} = setup();
-  const data = await (await send('/api/related', {keyword: 'Impresora'})).json();
-  assert.equal(calls[0].url.endsWith('/keywords_for_keywords/live'), true);
-  assert.equal(data.items[0].keyword, 'ps5');
-  assert.ok(data.items.length <= 30);
-  assert.ok(data.items.every((x, i, a) => i === 0 || (a[i - 1].searchVolume ?? -1) >= (x.searchVolume ?? -1)));
+test('usuarios: el admin crea empleados con contraseña temporal; el empleado no gestiona usuarios', async () => {
+  const {admin, client} = await withAdmin();
+  const created = await admin.send('/api/users', {name: 'María Pérez', username: 'maria', role: 'member', password: 'temp-1234-abcd'});
+  assert.equal(created.status, 200);
+  assert.equal(created.data.user.mustChange, true);
+  assert.equal((await admin.send('/api/users', {name: 'Otra', username: 'maria', password: 'temp-1234-abcd'})).status, 409);
+  const maria = client();
+  assert.equal((await maria.send('/api/login', {username: 'maria', password: 'temp-1234-abcd'})).status, 200);
+  assert.equal((await maria.send('/api/volume', {keywords: ['ps5']})).status, 403, 'debe cambiar la contraseña temporal');
+  assert.equal((await maria.send('/api/password', {current: 'mal', next: 'nueva clave 2026'})).status, 400);
+  assert.equal((await maria.send('/api/password', {current: 'temp-1234-abcd', next: 'nueva clave 2026'})).status, 200);
+  assert.equal((await maria.send('/api/volume', {keywords: ['ps5']})).status, 200);
+  assert.equal((await maria.send('/api/users')).status, 403);
+  assert.equal((await maria.send('/api/users', {name: 'Hack', username: 'hack', role: 'admin', password: 'clave segura 2026'})).status, 403);
+  const id = created.data.user.id;
+  assert.equal((await admin.send('/api/users/' + id, {active: false})).status, 200);
+  assert.equal((await maria.send('/api/session')).data.user, null, 'al desactivarla se cierran sus sesiones');
+  assert.equal((await maria.send('/api/login', {username: 'maria', password: 'nueva clave 2026'})).status, 401);
+  const me = (await admin.send('/api/session')).data.user.id;
+  assert.equal((await admin.send('/api/users/' + me, {active: false})).status, 400, 'el admin no puede desactivarse a sí mismo');
+  assert.equal((await admin.send('/api/users/' + me, {role: 'member'})).status, 400);
 });

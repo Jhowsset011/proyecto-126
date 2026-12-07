@@ -1,17 +1,28 @@
-# Servidor del buscador de demanda (Cloudflare Workers).
-# Los secretos DATAFORSEO_LOGIN, DATAFORSEO_PASSWORD y ACCESS_CODE se guardan en el panel de
-# Cloudflare (Settings → Variables and Secrets) y NUNCA en este archivo.
-name = "kodex-demand-api"
+# KODEX Radar en Cloudflare Workers: página + login + servidor de demanda.
+# Secretos (Settings → Variables and Secrets, tipo "Secret"; NUNCA en este archivo):
+#   DATAFORSEO_LOGIN, DATAFORSEO_PASSWORD, SETUP_CODE
+name = "kodex-radar"
 main = "src/index.ts"
-compatibility_date = "2026-11-01"
+compatibility_date = "2026-05-01"
 
 [vars]
-# Límite de gasto en DataForSEO por día (USD). Al alcanzarlo, el servidor deja de consultar hasta el día siguiente (UTC).
+# Límite de gasto en DataForSEO por día (USD), en horario UTC.
 DAILY_BUDGET_USD = "1"
-# Orígenes que pueden usar el servidor, separados por comas.
-ALLOWED_ORIGINS = "https://jhowsset011.github.io"
 
-[[kv_namespaces]]
-binding = "DEMAND_CACHE"
-# Sustituir por el Namespace ID del KV "DEMAND_CACHE" creado en Cloudflare (no es secreto).
-id = "PENDIENTE_NAMESPACE_ID"
+# Archivos de la página compilados con `npm run build:app`.
+[assets]
+directory = "../dist-app"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "kodex-radar"
+# Sustituir por el "Database ID" de la base D1 "kodex-radar" creada en Cloudflare (no es secreto).
+database_id = "PENDIENTE_DATABASE_ID"
+
+# Subdominio: añadir cuando el dominio esté en Cloudflare, por ejemplo:
+# [[routes]]
+# pattern = "radar.kodex.com.do"
+# custom_domain = true

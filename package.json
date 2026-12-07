@@ -13,7 +13,8 @@
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "db:generate": "drizzle-kit generate",
     "test": "node --test tests/domain.test.mjs tests/demand.test.mjs",
-    "build:pages": "node scripts/build-pages.mjs"
+    "build:pages": "node scripts/build-pages.mjs",
+    "build:app": "node scripts/build-app.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",

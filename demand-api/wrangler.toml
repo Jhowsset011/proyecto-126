@@ -20,7 +20,7 @@ run_worker_first = ["/api/*"]
 binding = "DB"
 database_name = "kodex-radar"
 # Sustituir por el "Database ID" de la base D1 "kodex-radar" creada en Cloudflare (no es secreto).
-database_id = "PENDIENTE_DATABASE_ID"
+database_id = "a239cb9a-7407-4237-97ce-2f8eadaa6ef2"
 
 # Subdominio: añadir cuando el dominio esté en Cloudflare, por ejemplo:
 # [[routes]]

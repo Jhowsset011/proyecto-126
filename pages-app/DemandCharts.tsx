@@ -99,7 +99,7 @@ const INTENTS = [
   {level: 'media', label: 'Precio u oferta', color: '#e8bf79', hint: 'precio, barato, oferta, tienda…'},
   {level: 'exploratoria', label: 'Exploración', color: '#85baff', hint: 'modelo, características, información…'},
 ] as const;
-export function IntentChart({items}: {items: DemandItem[]}) {
+export function IntentChart({items, noun = 'variantes'}: {items: DemandItem[]; noun?: string}) {
   const rows = INTENTS.map(t => {
     const group = items.filter(i => intentFor(i.keyword).level === t.level);
     return {...t, count: group.length, volume: group.reduce((s, i) => s + (i.searchVolume ?? 0), 0)};
@@ -107,8 +107,8 @@ export function IntentChart({items}: {items: DemandItem[]}) {
   if (!items.length) return <Empty title="Sin variantes" text="Busca variantes para ver la intención." />;
   return <div className="demand-chart">
     <HBars rows={rows.map(r => ({label: r.label, value: r.volume, color: r.color}))} unit="búsquedas/mes" />
-    <ul className="intent-legend">{rows.map(r => <li key={r.level}><i style={{background: r.color}} /><strong>{r.label}</strong> · {r.count} variantes · <small>{r.hint}</small></li>)}</ul>
-    <p className="dm-foot">Suma aproximada: algunas variantes se solapan. La intención se deduce de las palabras, no es una probabilidad de compra.</p>
+    <ul className="intent-legend">{rows.map(r => <li key={r.level}><i style={{background: r.color}} /><strong>{r.label}</strong> · {r.count} {noun} · <small>{r.hint}</small></li>)}</ul>
+    <p className="dm-foot">Suma aproximada: algunas variantes se solapan. La intención se deduce de las palabras (comprar, precio…), no es una probabilidad de compra.</p>
   </div>;
 }
 

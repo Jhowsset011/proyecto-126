@@ -1,8 +1,9 @@
 // Lógica compartida del buscador de demanda (servidor, página y tests).
 // Fuente: DataForSEO · Google Ads Search Volume, ubicación República Dominicana.
 export const DO_LOCATION_CODE = 2214;
-export const MAX_KEYWORDS = 50;
+export const MAX_KEYWORDS = 1000; // DataForSEO admite hasta 1.000 palabras por consulta y cobra por consulta, no por palabra
 export const MAX_COMPARE = 5;
+export const CACHE_DAYS = 30; // Google Ads actualiza los volúmenes una vez al mes
 
 export type MonthPoint = {year: number; month: number; volume: number | null};
 export type DemandItem = {keyword: string; searchVolume: number | null; competition: string | null; cpc: number | null; monthly: MonthPoint[]};
@@ -43,6 +44,37 @@ export function cleanKeywords(input: unknown, max = MAX_KEYWORDS): string[] {
   if (out.length > max) throw new Error(`Máximo ${max} productos por consulta.`);
   return out;
 }
+
+export type SearchMode = 'uno' | 'comparar' | 'lista';
+export type Rejected = {keyword: string; reason: string};
+
+// Divide un texto pegado (líneas, comas, punto y coma o tabuladores de Excel) en palabras.
+export function splitKeywordText(text: string): string[] {
+  return text.split(/[\n\r,;\t]+/).map(s => s.trim()).filter(Boolean);
+}
+
+// Versión tolerante para listas: separa las palabras válidas de las descartadas (con el motivo).
+export function prepareKeywords(input: unknown, max = MAX_KEYWORDS): {keywords: string[]; rejected: Rejected[]; duplicates: number} {
+  if (!Array.isArray(input)) throw new Error('Envía una lista de productos.');
+  const keywords: string[] = [], rejected: Rejected[] = [], seen = new Set<string>();
+  let duplicates = 0;
+  for (const raw of input) {
+    const original = String(raw ?? '').trim().slice(0, 120), k = normalizeKeyword(raw);
+    if (!original) continue;
+    if (k.length < 2) rejected.push({keyword: original, reason: 'muy corta o solo símbolos'});
+    else if (k.length > 80) rejected.push({keyword: original, reason: 'más de 80 caracteres'});
+    else if (k.split(' ').length > 10) rejected.push({keyword: original, reason: 'más de 10 palabras'});
+    else if (seen.has(k)) duplicates++;
+    else {
+      seen.add(k);
+      keywords.push(k);
+    }
+  }
+  if (keywords.length > max) throw new Error(`Máximo ${fmtInt(max)} palabras por consulta (tienes ${fmtInt(keywords.length)}).`);
+  return {keywords, rejected, duplicates};
+}
+
+const fmtInt = (n: number) => n.toLocaleString('en-US');
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 
@@ -101,4 +133,18 @@ export function summarize(item: DemandItem): DemandSummary {
   let bestMonth: MonthPoint | null = null;
   for (const m of known) if (m.volume > 0 && (!bestMonth || m.volume >= (bestMonth.volume ?? 0))) bestMonth = m;
   return {last, average, trendPct, trend, bestMonth, level: levelFor(item.searchVolume ?? average)};
+}
+
+// Resumen de una lista: cuántas palabras hay en cada nivel y cuántas suben o bajan.
+export function listStats(items: DemandItem[]) {
+  const levels: Record<DemandLevel, number> = {alta: 0, media: 0, baja: 0, sin_datos: 0};
+  const trends: Record<TrendDirection, number> = {subiendo: 0, bajando: 0, estable: 0, sin_datos: 0};
+  let top: DemandItem | null = null;
+  for (const it of items) {
+    const s = summarize(it);
+    levels[s.level]++;
+    trends[s.trend]++;
+    if ((it.searchVolume ?? -1) > (top?.searchVolume ?? -1)) top = it;
+  }
+  return {total: items.length, withData: items.length - levels.sin_datos, levels, trends, top};
 }

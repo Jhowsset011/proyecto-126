@@ -1,14 +1,16 @@
 import {useEffect, useState} from 'react';
-import {AlertCircle, History, ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, GitCompare, Loader2, Plus, Search, Sparkles, TrendingUp, X} from 'lucide-react';
-import {MAX_COMPARE, monthLabel, normalizeKeyword, parseDataForSeo, summarize, type DemandItem, type DemandSummary} from '../lib/demand';
+import {AlertCircle, History, ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, GitCompare, List, Loader2, Plus, Search, Sparkles, TrendingUp, X} from 'lucide-react';
+import {CACHE_DAYS, MAX_COMPARE, MAX_KEYWORDS, monthLabel, normalizeKeyword, parseDataForSeo, prepareKeywords, splitKeywordText, summarize, type DemandItem, type DemandSummary, type Rejected, type SearchMode} from '../lib/demand';
 import sample from '../tests/fixtures/search_volume_do.json';
 import {apiFetch, serverMode} from './auth';
 import {COLORS, CpcChart, HBars, IntentChart, SeasonChart, Spark, TrendChart, fmt} from './DemandCharts';
+import {ListReport, type ListMeta} from './DemandList';
 
 const LEVEL: Record<DemandSummary['level'], {label: string; tone: string}> = {alta: {label: 'Demanda alta', tone: 'mint'}, media: {label: 'Demanda media', tone: 'amber'}, baja: {label: 'Demanda baja', tone: 'muted'}, sin_datos: {label: 'Sin datos', tone: 'muted'}};
 
 type Item = DemandItem & {cached?: boolean};
-type Result = {items: Item[]; compare: boolean; demo?: boolean};
+type Result = {items: Item[]; compare: boolean; demo?: boolean; list?: ListMeta};
+type VolumeResponse = {items: Item[]; rejected: Rejected[]; duplicates: number; cost: number; fromCache: number; spentToday: number; budget: number};
 type Related = {keyword: string; items: Item[]};
 
 const demoItems = parseDataForSeo(sample).items;
@@ -21,23 +23,30 @@ function TrendText({s}: {s: DemandSummary}) {
 }
 
 export function DemandView() {
-  const [query, setQuery] = useState(''), [compare, setCompare] = useState<string[]>([]), [mode, setMode] = useState<'uno' | 'comparar'>('uno');
+  const [query, setQuery] = useState(''), [compare, setCompare] = useState<string[]>([]), [mode, setMode] = useState<SearchMode>('uno'), [listText, setListText] = useState('');
   const [result, setResult] = useState<Result | null>(null), [related, setRelated] = useState<Related | null>(null);
   const [busy, setBusy] = useState(false), [relatedBusy, setRelatedBusy] = useState(false), [error, setError] = useState('');
   const connected = serverMode, [historyKey, setHistoryKey] = useState(0);
 
-  async function analyze(keywords: string[], asCompare: boolean) {
-    const list = [...new Set(keywords.map(normalizeKeyword).filter(k => k.length >= 2))];
-    if (!list.length) {
-      setError('Escribe un producto, marca o modelo.');
+  async function analyze(keywords: string[], m: SearchMode) {
+    let prepared: ReturnType<typeof prepareKeywords>;
+    try {
+      prepared = prepareKeywords(keywords, m === 'comparar' ? MAX_COMPARE : MAX_KEYWORDS);
+    } catch (e) {
+      setError((e as Error).message);
+      return;
+    }
+    if (!prepared.keywords.length) {
+      setError(m === 'lista' ? 'La lista no tiene ninguna palabra válida.' : 'Escribe un producto, marca o modelo.');
       return;
     }
     setBusy(true);
     setError('');
     setRelated(null);
     try {
-      const items = connected ? (await apiFetch<{items: Item[]}>('/api/volume', {keywords: list, compare: asCompare})).items : demo(list);
-      setResult({items, compare: asCompare, demo: !connected});
+      const r: VolumeResponse = connected ? await apiFetch<VolumeResponse>('/api/volume', {keywords: prepared.keywords, mode: m})
+        : {items: demo(prepared.keywords), rejected: prepared.rejected, duplicates: prepared.duplicates, cost: 0, fromCache: 0, spentToday: 0, budget: 0};
+      setResult({items: r.items, compare: m === 'comparar', demo: !connected, list: m === 'lista' ? {rejected: r.rejected, duplicates: r.duplicates, cost: connected ? r.cost : null, fromCache: r.fromCache, spentToday: connected ? r.spentToday : null, budget: connected ? r.budget : null} : undefined});
       if (connected) setHistoryKey(k => k + 1);
     } catch (e) {
       setError((e as Error).message);
@@ -45,6 +54,13 @@ export function DemandView() {
       setBusy(false);
     }
   }
+
+  // Varias palabras separadas por comas en «Un producto»: se analizan como lista en una sola consulta.
+  const runList = (text: string) => {
+    setListText(text);
+    setMode('lista');
+    void analyze(splitKeywordText(text), 'lista');
+  };
 
   async function loadRelated(keyword: string) {
     setRelatedBusy(true);
@@ -73,15 +89,25 @@ export function DemandView() {
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (mode === 'uno') void analyze([query], false);
-    else {
+    if (mode === 'lista') void analyze(splitKeywordText(listText), 'lista');
+    else if (mode === 'uno') {
+      if (splitKeywordText(query).length > 1) runList(splitKeywordText(query).join('\n'));
+      else void analyze([query], 'uno');
+    } else {
       const list = query.trim() ? [...compare, query] : compare;
       if (query.trim() && compare.length < MAX_COMPARE) addCompare(query);
-      void analyze(list.slice(0, MAX_COMPARE), true);
+      void analyze(list.slice(0, MAX_COMPARE), 'comparar');
     }
   };
 
-  const single = result && !result.compare ? result.items[0] : null;
+  const single = result && !result.compare && !result.list ? result.items[0] : null;
+  const preview = (() => {
+    try {
+      return {...prepareKeywords(splitKeywordText(listText)), error: ''};
+    } catch (e) {
+      return {keywords: [], rejected: [], duplicates: 0, error: (e as Error).message};
+    }
+  })();
   const s = single ? summarize(single) : null;
   const lastPoint = single?.monthly.filter(m => m.volume !== null).at(-1);
 
@@ -91,15 +117,25 @@ export function DemandView() {
       <div className="demand-tabs" role="tablist">
         <button role="tab" aria-selected={mode === 'uno'} className={mode === 'uno' ? 'active' : ''} onClick={() => setMode('uno')}><Search size={15} />Un producto</button>
         <button role="tab" aria-selected={mode === 'comparar'} className={mode === 'comparar' ? 'active' : ''} onClick={() => setMode('comparar')}><GitCompare size={15} />Comparar (hasta {MAX_COMPARE})</button>
+        <button role="tab" aria-selected={mode === 'lista'} className={mode === 'lista' ? 'active' : ''} onClick={() => setMode('lista')}><List size={15} />Lista (hasta {fmt(MAX_KEYWORDS)})</button>
       </div>
-      <form className="discover-form" onSubmit={submit}>
+      {mode === 'lista' ? <form className="list-form" onSubmit={submit}>
+        <textarea aria-label="Lista de palabras clave" value={listText} onChange={e => setListText(e.target.value)} rows={8} spellCheck={false} placeholder={'Pega tu lista: una palabra por línea, o separadas por comas.\nTambién puedes copiar una columna de Excel.\n\nimpresora epson\nmonitor msi\nps5'} />
+        <div className="list-bar">
+          <p className={preview.error ? 'red-text' : ''}>{preview.error || (preview.keywords.length ? <><strong>{fmt(preview.keywords.length)}</strong> palabra{preview.keywords.length === 1 ? '' : 's'} única{preview.keywords.length === 1 ? '' : 's'} · <strong>1 consulta</strong>{connected ? ' · unos 0.09 USD (las ya guardadas no se cobran)' : ''}{preview.duplicates > 0 && <> · {fmt(preview.duplicates)} repetida{preview.duplicates === 1 ? '' : 's'}</>}{preview.rejected.length > 0 && <> · <span className="amber-text">{fmt(preview.rejected.length)} no válida{preview.rejected.length === 1 ? '' : 's'}</span></>}</> : 'Hasta 1,000 palabras en una sola consulta: DataForSEO cobra por consulta, no por palabra.')}</p>
+          {listText && <button type="button" className="btn subtle" onClick={() => setListText('')}><X size={15} />Vaciar</button>}
+          <button className="btn primary" disabled={busy || !preview.keywords.length || !!preview.error}>{busy ? <Loader2 size={17} className="spin" /> : <TrendingUp size={17} />}{busy ? 'Consultando…' : 'Analizar lista'}</button>
+        </div>
+      </form> : <form className="discover-form" onSubmit={submit}>
         <Search size={20} />
-        <input aria-label="Producto, marca o modelo" placeholder={mode === 'uno' ? 'impresora epson, ps5, laptop gamer…' : 'Añade productos para comparar…'} value={query} maxLength={80} onChange={e => setQuery(e.target.value)} />
+        <input aria-label="Producto, marca o modelo" placeholder={mode === 'uno' ? 'Escribe un producto: impresora epson, ps5, laptop gamer…' : 'Añade productos para comparar…'} value={query} maxLength={mode === 'uno' ? 600 : 80} onChange={e => setQuery(e.target.value)} />
         {mode === 'comparar' && <button type="button" className="btn" disabled={!query.trim() || compare.length >= MAX_COMPARE} onClick={() => addCompare(query)}><Plus size={16} />Añadir</button>}
         <button className="btn primary" disabled={busy || (mode === 'comparar' ? !compare.length && !query.trim() : !query.trim())}>{busy ? <Loader2 size={17} className="spin" /> : <TrendingUp size={17} />}{mode === 'uno' ? 'Analizar' : 'Comparar'}</button>
-      </form>
+      </form>}
+      {mode === 'uno' && splitKeywordText(query).length > 1 && <p className="helper list-hint">Escribiste {splitKeywordText(query).length} productos: se analizarán juntos como lista, en una sola consulta.</p>}
       {mode === 'comparar' && <div className="compare-chips">{compare.length ? compare.map((k, i) => <span key={k}><i style={{background: COLORS[i]}} />{k}<button aria-label={'Quitar ' + k} onClick={() => setCompare(compare.filter(x => x !== k))}><X size={13} /></button></span>) : <small>Añade de 2 a {MAX_COMPARE} productos. Se consultan juntos en una sola petición.</small>}</div>}
-      <div className="search-examples"><span>Prueba con:</span>{(mode === 'uno' ? ['impresora epson', 'ps5', 'l3350'] : ['impresora epson', 'impresora hp', 'impresora']).map(t => <button key={t} type="button" onClick={() => (mode === 'uno' ? (setQuery(t), void analyze([t], false)) : addCompare(t))}>{t}</button>)}</div>
+      {mode !== 'lista' ? <div className="search-examples"><span>Prueba con:</span>{(mode === 'uno' ? ['impresora epson', 'ps5', 'l3350'] : ['impresora epson', 'impresora hp', 'impresora']).map(t => <button key={t} type="button" onClick={() => (mode === 'uno' ? (setQuery(t), void analyze([t], 'uno')) : addCompare(t))}>{t}</button>)}</div>
+        : !listText && <div className="search-examples"><span>Ejemplo:</span><button type="button" onClick={() => setListText(['ps5', 'xbox series x', 'nintendo switch', 'impresora epson', 'impresora hp', 'laptop gamer', 'monitor msi', 'memoria ram', 'disco ssd', 'l3350'].join('\n'))}>10 productos de gaming y oficina</button></div>}
       {!connected && <div className="report-note"><Sparkles size={18} /><p><strong>Modo ejemplo.</strong> Esta versión pública no consulta DataForSEO. Se muestran los datos reales de la prueba en DataForSEO (nov 2025 – oct 2026) solo para los productos de esa prueba: ps5, impresora epson, impresora hp, l3350, laptop gamer, memoria ram…</p></div>}
       {error && <div className="notice error demand-error" role="alert"><AlertCircle size={18} /><span>{error}</span><button aria-label="Cerrar error" onClick={() => setError('')}><X size={16} /></button></div>}
     </section>
@@ -130,7 +166,7 @@ export function DemandView() {
           <div><h3 className="dm-title">Intención de búsqueda</h3><IntentChart items={related.items} /></div>
           <div className="span-2"><h3 className="dm-title">Valor comercial de las variantes</h3><CpcChart items={related.items} /></div>
         </div>}
-        {related ? <VariantsTable items={related.items} onAnalyze={k => {setQuery(k); void analyze([k], false);}} onCompare={k => {setCompare(c => [...new Set([single.keyword, ...c, k])].slice(0, MAX_COMPARE)); setMode('comparar');}} /> : <p className="helper padded">Muestra hasta 30 búsquedas relacionadas con su volumen. Cada consulta nueva cuesta unos centavos; las repetidas salen de la caché.</p>}
+        {related ? <VariantsTable items={related.items} onAnalyze={k => {setQuery(k); void analyze([k], 'uno');}} onCompare={k => {setCompare(c => [...new Set([single.keyword, ...c, k])].slice(0, MAX_COMPARE)); setMode('comparar');}} /> : <p className="helper padded">Muestra hasta 30 búsquedas relacionadas con su volumen. Cada consulta nueva cuesta unos centavos; las repetidas salen de la caché.</p>}
       </article>
       <Notes />
     </section>}
@@ -142,12 +178,16 @@ export function DemandView() {
         <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">RANKING</span><h2>Búsquedas al mes</h2></div></div><HBars rows={[...result.items].sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1)).map(i => ({label: i.keyword, value: i.searchVolume ?? 0, color: COLORS[result.items.indexOf(i) % COLORS.length]}))} unit="búsquedas/mes" /></article>
         <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">VALOR COMERCIAL</span><h2>Coste por clic</h2></div></div><CpcChart items={result.items} colors={result.items.map(i => i.keyword)} /></article>
       </div>
-      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">DETALLE</span><h2>Resumen por producto</h2></div></div><VariantsTable items={[...result.items].sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1))} colors={result.items.map(i => i.keyword)} onAnalyze={k => {setMode('uno'); setQuery(k); void analyze([k], false);}} /></article>
+      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">DETALLE</span><h2>Resumen por producto</h2></div></div><VariantsTable items={[...result.items].sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1))} colors={result.items.map(i => i.keyword)} onAnalyze={k => {setMode('uno'); setQuery(k); void analyze([k], 'uno');}} /></article>
       <Notes />
     </section>}
 
-    {connected && <TeamHistory key={historyKey} onOpen={(items, asCompare) => {setRelated(null); setResult({items, compare: asCompare}); setMode(asCompare ? 'comparar' : 'uno'); window.scrollTo({top: 0, behavior: 'smooth'});}} />}
-    {!result && <section className="panel demand-empty"><div className="empty"><div className="empty-icon"><TrendingUp size={24} /></div><h3>Escribe un producto para ver su demanda</h3><p>Verás cuántas veces se busca al mes en Google desde RD, si sube o baja, su mejor mes y sus variantes. Con «Comparar» puedes enfrentar hasta {MAX_COMPARE} productos en la misma gráfica.</p></div></section>}
+    {result?.list && <ListReport items={result.items} meta={result.list} demo={result.demo}
+      onAnalyze={k => {setMode('uno'); setQuery(k); void analyze([k], 'uno'); window.scrollTo({top: 0, behavior: 'smooth'});}}
+      onCompare={k => {addCompare(k); window.scrollTo({top: 0, behavior: 'smooth'});}} />}
+
+    {connected && <TeamHistory key={historyKey} onError={setError} onOpen={(items, m) => {setRelated(null); setResult({items, compare: m === 'comparar', list: m === 'lista' ? {rejected: [], duplicates: 0, cost: 0, fromCache: items.length, spentToday: null, budget: null} : undefined}); setMode(m); window.scrollTo({top: 0, behavior: 'smooth'});}} />}
+    {!result && <section className="panel demand-empty"><div className="empty"><div className="empty-icon"><TrendingUp size={24} /></div><h3>Escribe un producto para ver su demanda</h3><p>Verás cuántas veces se busca al mes en Google desde RD, si sube o baja, su mejor mes y sus variantes. Con «Comparar» enfrentas hasta {MAX_COMPARE} productos en la misma gráfica, y con «Lista» analizas hasta {fmt(MAX_KEYWORDS)} palabras en una sola consulta.</p></div></section>}
   </div>;
 }
 
@@ -167,22 +207,35 @@ function Notes() {
   return <div className="report-note"><AlertCircle size={18} /><p>Búsquedas mensuales en Google desde RD, <strong>redondeadas por Google</strong> (10, 20, 30… 1,000, 1,300…). No son personas ni ventas. Las variantes casi idénticas («pc gamer» y «pc gaming») comparten el mismo dato: <strong>no se suman</strong>. Fuente: DataForSEO · Google Ads.</p></div>;
 }
 
-type SavedSearch = {id: number; keywords: string[]; compare: boolean; items: Item[]; createdAt: string; userName: string};
-function TeamHistory({onOpen}: {onOpen: (items: Item[], compare: boolean) => void}) {
-  const [data, setData] = useState<{total: number; items: SavedSearch[]} | null>(null), [offset, setOffset] = useState(0), [error, setError] = useState('');
+type SavedSearch = {id: number; mode: SearchMode; count: number; keywords: string[]; items: Item[] | null; createdAt: string; userName: string};
+function TeamHistory({onOpen, onError}: {onOpen: (items: Item[], mode: SearchMode) => void; onError: (msg: string) => void}) {
+  const [data, setData] = useState<{total: number; items: SavedSearch[]} | null>(null), [offset, setOffset] = useState(0), [error, setError] = useState(''), [opening, setOpening] = useState(0);
   useEffect(() => {
     let live = true;
     apiFetch<{total: number; items: SavedSearch[]}>('/api/history?offset=' + offset).then(d => {if (live) setData(d);}, e => {if (live) setError((e as Error).message);});
     return () => {live = false;};
   }, [offset]);
+  const open = async (h: SavedSearch) => {
+    if (h.items) return onOpen(h.items, h.mode);
+    setOpening(h.id);
+    try {
+      const full = await apiFetch<{mode: SearchMode; items: Item[]}>('/api/history/item?id=' + h.id);
+      onOpen(full.items, full.mode);
+    } catch (e) {
+      onError((e as Error).message);
+    } finally {
+      setOpening(0);
+    }
+  };
   if (error) return <section className="panel"><div className="notice error demand-error" role="alert"><AlertCircle size={17} /><span>{error}</span></div></section>;
   if (!data?.items.length) return null;
+  const Icon = (m: SearchMode) => (m === 'comparar' ? <GitCompare size={14} /> : m === 'lista' ? <List size={14} /> : <Search size={14} />);
   return <section className="panel">
     <div className="panel-header"><div><span className="section-eyebrow">HISTORIAL DEL EQUIPO</span><h2>Búsquedas recientes <span className="count-tag">{data.total}</span></h2></div><History size={21} className="mint-text" /></div>
     <div className="table-wrap"><table className="demand-table"><thead><tr><th>Búsqueda</th><th>Búsquedas / mes</th><th>Quién</th><th>Cuándo</th><th /></tr></thead><tbody>
-      {data.items.map(h => <tr key={h.id}><td><strong>{h.compare ? <GitCompare size={14} /> : <Search size={14} />}{h.keywords.join(' vs ')}</strong></td><td>{h.items.map(i => fmt(i.searchVolume)).join(' · ')}</td><td>{h.userName}</td><td>{new Date(h.createdAt).toLocaleString('es-DO', {timeZone: 'America/Santo_Domingo', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'})}</td><td className="row-actions"><button className="btn subtle" onClick={() => onOpen(h.items, h.compare)}>Ver de nuevo</button></td></tr>)}
+      {data.items.map(h => <tr key={h.id}><td><strong>{Icon(h.mode)}{h.mode === 'lista' ? `Lista de ${fmt(h.count)}: ${h.keywords.join(', ')}${h.count > h.keywords.length ? '…' : ''}` : h.keywords.join(' vs ')}</strong></td><td>{h.items ? h.items.map(i => fmt(i.searchVolume)).join(' · ') : fmt(h.count) + ' palabras'}</td><td>{h.userName}</td><td>{new Date(h.createdAt).toLocaleString('es-DO', {timeZone: 'America/Santo_Domingo', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'})}</td><td className="row-actions"><button className="btn subtle" disabled={opening === h.id} onClick={() => void open(h)}>{opening === h.id ? <Loader2 size={14} className="spin" /> : null}Ver de nuevo</button></td></tr>)}
     </tbody></table></div>
     {data.total > 20 && <div className="pagination"><span>{offset + 1}–{offset + data.items.length} de {data.total}</span><button className="btn" disabled={!offset} onClick={() => setOffset(Math.max(0, offset - 20))}>Anterior</button><button className="btn" disabled={offset + 20 >= data.total} onClick={() => setOffset(offset + 20)}>Siguiente</button></div>}
-    <p className="helper padded">«Ver de nuevo» muestra el resultado guardado sin coste. Los datos se renuevan al buscar otra vez cuando pasan 7 días.</p>
+    <p className="helper padded">«Ver de nuevo» muestra el resultado guardado sin coste. Los datos de cada palabra se guardan {CACHE_DAYS} días: si la buscas otra vez dentro de ese plazo, no se cobra.</p>
   </section>;
 }

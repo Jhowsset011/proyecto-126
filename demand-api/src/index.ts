@@ -1,7 +1,7 @@
 // KODEX Radar en Cloudflare: sirve la página, gestiona el login y consulta DataForSEO de forma segura.
-import {DO_LOCATION_CODE, MAX_KEYWORDS, cleanKeywords, normalizeKeyword, parseDataForSeo, type DemandItem} from '../../lib/demand';
+import {DO_LOCATION_CODE, MAX_COMPARE, MAX_KEYWORDS, normalizeKeyword, parseDataForSeo, prepareKeywords, type DemandItem, type SearchMode} from '../../lib/demand';
 import {clearFailures, createSession, hashPassword, recordFailure, sessionCookie, sessionUser, tooManyAttempts, sameSecret, validateName, validatePassword, validateUsername, verifyPassword} from './auth';
-import {addSpend, cacheGet, cachePut, ensureSchema, listSearches, publicUser, saveSearch, spentToday, type UserRow} from './db';
+import {addSpend, cacheGet, cacheGetMany, cachePut, ensureSchema, getSearch, listSearches, publicUser, saveSearch, spentToday, type UserRow} from './db';
 
 export interface Env {
   DB: D1Database;
@@ -13,7 +13,7 @@ export interface Env {
 }
 
 const API = 'https://api.dataforseo.com/v3/keywords_data/google_ads';
-const MAX_BODY = 8 * 1024;
+const MAX_BODY = 160 * 1024; // 1.000 palabras de hasta 80 caracteres
 const RELATED_LIMIT = 30;
 
 export class HttpError extends Error {
@@ -40,7 +40,7 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
 
 // ---------- DataForSEO ----------
 async function ensureBudget(env: Env) {
-  const budget = Number(env.DAILY_BUDGET_USD ?? '1');
+  const budget = budgetOf(env);
   if ((await spentToday(env.DB)) >= budget) throw new HttpError(429, `Se alcanzó el límite de gasto diario (${budget} USD). Vuelve a intentarlo mañana o sube el límite en Cloudflare.`);
 }
 
@@ -64,7 +64,7 @@ async function callDataForSeo(env: Env, endpoint: 'search_volume' | 'keywords_fo
   try {
     const parsed = parseDataForSeo(await res.json());
     await addSpend(env.DB, parsed.cost);
-    return parsed.items;
+    return parsed;
   } catch (e) {
     await addSpend(env.DB, Number((e as {cost?: number}).cost) || 0);
     throw new HttpError(502, (e as Error).message);
@@ -73,19 +73,27 @@ async function callDataForSeo(env: Env, endpoint: 'search_volume' | 'keywords_fo
 
 const emptyItem = (keyword: string): DemandItem => ({keyword, searchVolume: null, competition: null, cpc: null, monthly: []});
 
+const budgetOf = (env: Env) => Number(env.DAILY_BUDGET_USD ?? '1');
+
 async function volume(env: Env, user: UserRow, body: Record<string, unknown>) {
-  const keywords = cleanKeywords(body.keywords, MAX_KEYWORDS);
-  const cached = await Promise.all(keywords.map(k => cacheGet<DemandItem>(env.DB, 'vol', k)));
-  const missing = keywords.filter((_, i) => !cached[i]);
+  const mode: SearchMode = body.mode === 'lista' || body.mode === 'comparar' || body.mode === 'uno' ? body.mode : body.compare === true ? 'comparar' : 'uno';
+  const {keywords, rejected, duplicates} = prepareKeywords(body.keywords, mode === 'comparar' ? MAX_COMPARE : MAX_KEYWORDS);
+  if (!keywords.length) throw new HttpError(400, rejected.length ? `Ninguna palabra es válida (${rejected[0].keyword}: ${rejected[0].reason}).` : 'Escribe al menos un producto.');
+  const cached = await cacheGetMany<DemandItem>(env.DB, 'vol', keywords);
+  const missing = keywords.filter(k => !cached.has(k));
   const fresh = new Map<string, DemandItem>();
+  let cost = 0;
   if (missing.length) {
-    for (const item of await callDataForSeo(env, 'search_volume', {keywords: missing})) fresh.set(item.keyword, item);
+    // Todas las palabras nuevas van en UNA sola consulta (DataForSEO cobra por consulta).
+    const parsed = await callDataForSeo(env, 'search_volume', {keywords: missing});
+    cost = parsed.cost;
+    for (const item of parsed.items) fresh.set(item.keyword, item);
     // También se guardan las palabras sin datos, para no pagar otra vez por ellas.
     await cachePut(env.DB, 'vol', missing.map(k => [k, fresh.get(k) ?? emptyItem(k)]));
   }
-  const items = keywords.map((k, i) => ({...(cached[i] ?? fresh.get(k) ?? emptyItem(k)), cached: !!cached[i]}));
-  await saveSearch(env.DB, user.id, keywords, body.compare === true, items);
-  return {items};
+  const items = keywords.map(k => ({...(cached.get(k) ?? fresh.get(k) ?? emptyItem(k)), cached: cached.has(k)}));
+  await saveSearch(env.DB, user.id, keywords, mode, items);
+  return {items, rejected, duplicates, cost, fromCache: cached.size};
 }
 
 async function related(env: Env, body: Record<string, unknown>) {
@@ -93,7 +101,7 @@ async function related(env: Env, body: Record<string, unknown>) {
   if (keyword.length < 2 || keyword.length > 80) throw new HttpError(400, 'Escribe un producto de entre 2 y 80 caracteres.');
   const hit = await cacheGet<DemandItem[]>(env.DB, 'rel', keyword);
   if (hit) return {keyword, items: hit, cached: true};
-  const items = (await callDataForSeo(env, 'keywords_for_keywords', {keywords: [keyword], sort_by: 'search_volume'}))
+  const items = (await callDataForSeo(env, 'keywords_for_keywords', {keywords: [keyword], sort_by: 'search_volume'})).items
     .sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1))
     .slice(0, RELATED_LIMIT);
   await cachePut(env.DB, 'rel', [[keyword, items]]);
@@ -203,9 +211,14 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
   if (pathname === '/api/password' && method === 'POST') return json(await changePassword(env, user, session.tokenHash, await readBody(request)));
   if (user.must_change) throw new HttpError(403, 'Debes cambiar tu contraseña temporal antes de continuar.');
 
-  if (pathname === '/api/volume' && method === 'POST') return json({...(await volume(env, user, await readBody(request))), spentToday: await spentToday(env.DB)});
-  if (pathname === '/api/related' && method === 'POST') return json({...(await related(env, await readBody(request))), spentToday: await spentToday(env.DB)});
+  if (pathname === '/api/volume' && method === 'POST') return json({...(await volume(env, user, await readBody(request))), spentToday: await spentToday(env.DB), budget: budgetOf(env)});
+  if (pathname === '/api/related' && method === 'POST') return json({...(await related(env, await readBody(request))), spentToday: await spentToday(env.DB), budget: budgetOf(env)});
   if (pathname === '/api/history' && method === 'GET') return json(await listSearches(env.DB, Math.max(0, Number(url.searchParams.get('offset')) || 0)));
+  if (pathname === '/api/history/item' && method === 'GET') {
+    const found = await getSearch(env.DB, Number(url.searchParams.get('id')) || 0);
+    if (!found) throw new HttpError(404, 'Búsqueda no encontrada.');
+    return json(found);
+  }
 
   if (pathname.startsWith('/api/users')) {
     if (user.role !== 'admin') throw new HttpError(403, 'Solo un administrador puede gestionar usuarios.');

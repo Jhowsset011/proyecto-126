@@ -44,6 +44,20 @@ test('normaliza y valida la lista de productos', () => {
   assert.throws(() => D.cleanKeywords(Array.from({length: 6}, (_, i) => 'producto ' + i), 5), /Máximo 5/);
 });
 
+test('listas: se separan por líneas, comas o tabuladores y se descartan las inválidas con motivo', () => {
+  assert.deepEqual(D.splitKeywordText('ps5\nxbox, nintendo switch;\tmonitor msi\r\n\n'), ['ps5', 'xbox', 'nintendo switch', 'monitor msi']);
+  const r = D.prepareKeywords(['PS5', 'ps5', 'x', '!!!', 'a'.repeat(81), 'uno dos tres cuatro cinco seis siete ocho nueve diez once', 'impresora epson']);
+  assert.deepEqual(r.keywords, ['ps5', 'impresora epson']);
+  assert.equal(r.duplicates, 1);
+  assert.deepEqual(r.rejected.map(x => x.reason), ['muy corta o solo símbolos', 'muy corta o solo símbolos', 'más de 80 caracteres', 'más de 10 palabras']);
+  assert.throws(() => D.prepareKeywords(Array.from({length: 1001}, (_, i) => 'producto ' + i)), /Máximo 1,000/);
+  assert.equal(D.prepareKeywords(Array.from({length: 1000}, (_, i) => 'producto ' + i)).keywords.length, 1000);
+  const st = D.listStats(D.parseDataForSeo(fixture).items);
+  assert.equal(st.total, 28);
+  assert.equal(st.top.keyword, 'ps5');
+  assert.equal(st.levels.alta + st.levels.media + st.levels.baja + st.levels.sin_datos, 28);
+});
+
 test('errores de DataForSEO se informan en español', () => {
   assert.throws(() => D.parseDataForSeo({status_code: 40100, status_message: 'Unauthorized'}), /DataForSEO respondió con error/);
   assert.throws(() => D.parseDataForSeo({status_code: 20000, tasks: [{status_code: 40501, status_message: 'Invalid Field', cost: 0}]}), /no pudo completar/);
@@ -52,13 +66,14 @@ test('errores de DataForSEO se informan en español', () => {
 // ---- Servidor (Cloudflare Worker) con D1 simulado sobre SQLite real ----
 function fakeD1() {
   const db = new DatabaseSync(':memory:');
+  const counter = {queries: 0};
   const stmt = (sql, params = []) => ({
     bind: (...p) => stmt(sql, p),
-    first: async () => db.prepare(sql).get(...params) ?? null,
-    all: async () => ({results: db.prepare(sql).all(...params)}),
-    run: async () => (db.prepare(sql).run(...params), {success: true}),
+    first: async () => (counter.queries++, db.prepare(sql).get(...params) ?? null),
+    all: async () => (counter.queries++, {results: db.prepare(sql).all(...params)}),
+    run: async () => (counter.queries++, db.prepare(sql).run(...params), {success: true}),
   });
-  return {prepare: sql => stmt(sql), batch: async list => {db.exec('BEGIN'); try {for (const st of list) await st.run(); db.exec('COMMIT');} catch (e) {db.exec('ROLLBACK'); throw e;}}};
+  return {counter, prepare: sql => stmt(sql), batch: async list => {db.exec('BEGIN'); try {for (const st of list) await st.run(); db.exec('COMMIT');} catch (e) {db.exec('ROLLBACK'); throw e;}}};
 }
 
 const HOST = 'https://radar.kodex.test';
@@ -146,7 +161,8 @@ test('demanda: consulta, caché en D1, historial del equipo y límite diario', a
   const hist = (await admin.send('/api/history')).data;
   assert.equal(hist.total, 2);
   assert.equal(hist.items[1].userName, 'Jhowsse');
-  assert.equal(hist.items[1].compare, true);
+  assert.equal(hist.items[1].mode, 'comparar');
+  assert.equal(hist.items[0].mode, 'uno');
   r = await admin.send('/api/related', {keyword: 'impresora'});
   assert.equal(r.status, 200, 'aún bajo el límite (0,09 < 0,1)');
   assert.ok(calls[1].url.endsWith('/keywords_for_keywords/live'));
@@ -155,6 +171,41 @@ test('demanda: consulta, caché en D1, historial del equipo y límite diario', a
   assert.equal(blocked.status, 429);
   assert.match(blocked.data.error, /límite de gasto diario/);
   assert.equal((await admin.send('/api/volume', {keywords: []})).status, 400);
+});
+
+test('lista de 1.000 palabras: una sola consulta, caché de 30 días y pocas operaciones en D1', async () => {
+  const {admin, calls, env} = await withAdmin();
+  await admin.send('/api/volume', {keywords: ['ps5', 'impresora epson'], mode: 'comparar'});
+  assert.equal(calls.length, 1);
+  const list = ['PS5', 'impresora epson', '!!!', 'ps5', ...Array.from({length: 997}, (_, i) => 'producto ' + i)];
+  const before = env.DB.counter.queries;
+  const r = await admin.send('/api/volume', {keywords: list, mode: 'lista'});
+  assert.equal(r.status, 200);
+  assert.equal(env.DB.counter.queries - before < 20, true, 'el plan gratuito de D1 admite 50 consultas por petición');
+  assert.equal(calls.length, 2, 'toda la lista en una sola consulta a DataForSEO');
+  assert.equal(calls[1].body[0].keywords.length, 997, 'solo se pagan las palabras que no estaban guardadas');
+  assert.equal(r.data.items.length, 999);
+  assert.equal(r.data.fromCache, 2);
+  assert.equal(r.data.duplicates, 1);
+  assert.deepEqual(r.data.rejected, [{keyword: '!!!', reason: 'muy corta o solo símbolos'}]);
+  assert.equal(r.data.cost, 0.09);
+  assert.equal(r.data.budget, 1);
+  const again = await admin.send('/api/volume', {keywords: list, mode: 'lista'});
+  assert.equal(calls.length, 2, 'repetida: sale gratis de la caché');
+  assert.equal(again.data.cost, 0);
+  const row = env.DB.prepare("SELECT expires_at FROM demand_cache WHERE keyword = 'producto 5'");
+  const days = ((await row.first()).expires_at - Date.now()) / 86400000;
+  assert.ok(days > 29.9 && days <= 30, 'la caché dura 30 días');
+  const hist = (await admin.send('/api/history')).data;
+  assert.equal(hist.items[0].mode, 'lista');
+  assert.equal(hist.items[0].count, 999);
+  assert.equal(hist.items[0].keywords.length, 5, 'el historial solo envía una muestra');
+  assert.equal(hist.items[0].items, null);
+  const full = (await admin.send('/api/history/item?id=' + hist.items[0].id)).data;
+  assert.equal(full.items.length, 999);
+  assert.equal((await admin.send('/api/history/item?id=99999')).status, 404);
+  assert.equal((await admin.send('/api/volume', {keywords: ['!!!', 'x'], mode: 'lista'})).status, 400);
+  assert.equal((await admin.send('/api/volume', {keywords: Array.from({length: 6}, (_, i) => 'p ' + i), mode: 'comparar'})).status, 400);
 });
 
 test('usuarios: el admin crea empleados con contraseña temporal; el empleado no gestiona usuarios', async () => {

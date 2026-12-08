@@ -11,6 +11,8 @@ const TERMS: [string, string][] = [
   ['Mejor mes', 'El mes con más búsquedas del último año. Ayuda a planificar el inventario por temporada.'],
   ['Coste por clic (CPC)', 'Lo que pagan los anunciantes en Google Ads por cada clic, en USD. Un valor alto suele indicar intención de compra y más competencia.'],
   ['Intención', 'Se deduce de las palabras: «comprar», «dónde comprar» → compra; «precio», «oferta» → precio; el resto, exploración. No es una probabilidad de compra.'],
+  ['Por días (estimado)', 'Google Trends da la forma de cada día del mes (0–100) y Google Ads el total del mes; las búsquedas de cada día se reparten según esa forma. Son aproximadas. Los productos con muy pocas búsquedas no tienen datos diarios.'],
+  ['Quincena', 'Días 14–16 y fin de mes (cuando se cobra en RD). Se compara su media con la del resto del mes.'],
   ['Índice 100', 'En las comparaciones, cada producto empieza en 100 en su primer mes con datos. Sirve para comparar si suben o bajan productos de tamaños muy distintos.'],
 ];
 
@@ -22,7 +24,7 @@ export function MethodView() {
         <article className="source-card"><Database size={22} className="mint-text" /><h3>DataForSEO · Google Ads</h3><span className="section-eyebrow">FUENTE PRINCIPAL</span>
           <p>Los volúmenes salen del Planificador de palabras clave de Google Ads, consultado a través de DataForSEO con la ubicación <strong>República Dominicana</strong> (todos los idiomas). Es la misma fuente que usan las agencias de publicidad.</p></article>
         <article className="source-card"><TrendingUp size={22} className="mint-text" /><h3>Qué puedes consultar</h3><span className="section-eyebrow">TRES FORMAS</span>
-          <p><strong>Un producto:</strong> informe completo con 12 meses, temporada, CPC y variantes. <strong>Comparar:</strong> hasta {MAX_COMPARE} productos en la misma gráfica. <strong>Lista:</strong> hasta {fmt(MAX_KEYWORDS)} palabras en una sola consulta.</p></article>
+          <p><strong>Un producto:</strong> informe completo con 12 meses, temporada, CPC y variantes. <strong>Comparar:</strong> hasta {MAX_COMPARE} productos en la misma gráfica. <strong>Lista:</strong> hasta {fmt(MAX_KEYWORDS)} palabras en una sola consulta. <strong>Por días:</strong> eliges un mes y ves cada día, con Google Trends.</p></article>
       </div>
     </section>
 
@@ -36,6 +38,7 @@ export function MethodView() {
           <Coins size={22} className="amber-text" /><h2>Cuánto cuesta</h2>
           <p><strong>DataForSEO cobra por consulta, no por palabra:</strong> unos 0.09 USD, sea 1 palabra o {fmt(MAX_KEYWORDS)}. Por eso conviene analizar listas.</p>
           <p><strong>Caché de {CACHE_DAYS} días:</strong> cada palabra consultada se guarda. Si vuelves a buscarla dentro de ese plazo, sale gratis, y lo mismo al abrir el historial, «Ver informe» o «Comparar» con datos ya cargados.</p>
+          <p><strong>Por días (Google Trends):</strong> cada mes consultado es 1 consulta de unos centavos, hasta 5 productos a la vez. Los meses cerrados se guardan un año; el mes en curso se actualiza cada día.</p>
           <p><strong>Límite diario:</strong> el servidor deja de consultar al llegar al tope configurado en Cloudflare (1 USD al día por defecto). Las listas muestran cuánto costó cada consulta y cuánto llevas gastado hoy.</p>
         </section>
         <section className="panel method-card">
@@ -53,7 +56,7 @@ export function MethodView() {
         <li><strong>«Sin datos» no significa cero:</strong> Google no publica volumen para búsquedas muy poco frecuentes.</li>
         <li><strong>Búsquedas no son ventas.</strong> Miden interés en Google; combínalas con tu margen, tu inventario y lo que ves en tienda.</li>
       </ul>
-      <p className="helper"><BookOpen size={14} /> Fuente: DataForSEO · Google Ads Search Volume (ubicación 2214, República Dominicana).</p>
+      <p className="helper"><BookOpen size={14} /> Fuentes: DataForSEO · Google Ads Search Volume y Google Trends Explore (ubicación 2214, República Dominicana).</p>
     </section>
   </div>;
 }

@@ -41,12 +41,12 @@ export async function cacheGet<T>(db: D1Database, kind: string, keyword: string)
   return (await cacheGetMany<T>(db, kind, [keyword])).get(keyword) ?? null;
 }
 
-export async function cachePut(db: D1Database, kind: string, entries: [string, unknown][]) {
+export async function cachePut(db: D1Database, kind: string, entries: [string, unknown][], ttlMs = CACHE_TTL_MS) {
   if (!entries.length) return;
   const payload = JSON.stringify(entries.map(([k, v]) => ({k, d: JSON.stringify(v)})));
   await db.prepare(`INSERT INTO demand_cache (kind, keyword, data, expires_at)
     SELECT ?1, json_extract(value, '$.k'), json_extract(value, '$.d'), ?2 FROM json_each(?3) WHERE true
-    ON CONFLICT (kind, keyword) DO UPDATE SET data = excluded.data, expires_at = excluded.expires_at`).bind(kind, Date.now() + CACHE_TTL_MS, payload).run();
+    ON CONFLICT (kind, keyword) DO UPDATE SET data = excluded.data, expires_at = excluded.expires_at`).bind(kind, Date.now() + ttlMs, payload).run();
 }
 
 const today = () => new Date().toISOString().slice(0, 10);

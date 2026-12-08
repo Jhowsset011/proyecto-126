@@ -5,6 +5,7 @@ import sample from '../tests/fixtures/search_volume_do.json';
 import {apiFetch, serverMode} from './auth';
 import {COLORS, CpcChart, HBars, IntentChart, SeasonChart, SeasonHeatmap, Spark, TrendChart, fmt} from './DemandCharts';
 import {ListReport, type ListMeta} from './DemandList';
+import {DailyPanel} from './DemandDaily';
 
 const LEVEL: Record<DemandSummary['level'], {label: string; tone: string}> = {alta: {label: 'Demanda alta', tone: 'mint'}, media: {label: 'Demanda media', tone: 'amber'}, baja: {label: 'Demanda baja', tone: 'muted'}, sin_datos: {label: 'Sin datos', tone: 'muted'}};
 
@@ -167,6 +168,7 @@ export function DemandView() {
         <article className="metric"><div className="metric-top"><span>Nivel</span><Sparkles size={18} /></div><strong><span className={'badge big ' + LEVEL[s.level].tone}>{LEVEL[s.level].label}</span></strong><p>alta ≥ 1,000 · media 100–999 · baja &lt; 100</p></article>
       </div>
       <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">ÚLTIMOS 12 MESES</span><h2>Evolución de las búsquedas</h2></div></div><TrendChart items={[single]} /></article>
+      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">POR DÍAS · GOOGLE TRENDS</span><h2>¿Qué días se busca más?</h2></div></div><DailyPanel key={single.keyword} items={[single]} connected={connected && !result?.demo} /></article>
       <div className="dm-grid">
         <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">TEMPORADA</span><h2>¿En qué meses se busca más?</h2></div></div><SeasonChart item={single} /></article>
         <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">VALOR COMERCIAL</span><h2>Coste por clic en Google Ads</h2></div></div>
@@ -190,6 +192,7 @@ export function DemandView() {
     {result?.compare && <section className="product-report">
       <div className="report-heading"><div><span className="section-eyebrow">COMPARACIÓN · RD{result.demo ? ' · EJEMPLO' : ''}</span><h2>{result.items.map(i => i.keyword).join(' vs ')}</h2><p>Búsquedas mensuales en Google desde República Dominicana</p></div></div>
       <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">ÚLTIMOS 12 MESES</span><h2>¿Cuál se busca más?</h2></div></div><TrendChart items={result.items} /></article>
+      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">POR DÍAS · GOOGLE TRENDS</span><h2>Día a día en el mes</h2></div></div><DailyPanel key={result.items.map(i => i.keyword).join('|')} items={result.items} connected={connected && !result.demo} /></article>
       <div className="dm-grid">
         <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">RANKING</span><h2>Búsquedas al mes</h2></div></div><HBars rows={[...result.items].sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1)).map(i => ({label: i.keyword, value: i.searchVolume ?? 0, color: COLORS[result.items.indexOf(i) % COLORS.length]}))} unit="búsquedas/mes" /></article>
         <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">VALOR COMERCIAL</span><h2>Coste por clic</h2></div></div><CpcChart items={result.items} colors={result.items.map(i => i.keyword)} /></article>

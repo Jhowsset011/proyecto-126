@@ -90,13 +90,19 @@ function toItem(raw: Record<string, unknown>): DemandItem | null {
 
 // Lee la respuesta de DataForSEO (formato de la API: {status_code, tasks:[{status_code, cost, result}]}).
 // keywords_for_keywords y search_volume comparten la forma de cada elemento.
-export function parseDataForSeo(json: unknown): {items: DemandItem[]; cost: number} {
+// Primera tarea de una respuesta de DataForSEO, con su coste. Lanza un error en español si falló.
+export function dataForSeoTask(json: unknown): {task: {result?: unknown}; cost: number} {
   const body = json as {status_code?: number; status_message?: string; tasks?: {status_code?: number; status_message?: string; cost?: number; result?: unknown}[]};
   if (body?.status_code !== 20000) throw new Error('DataForSEO respondió con error: ' + (body?.status_message ?? 'respuesta no reconocida'));
   const task = body.tasks?.[0];
   if (!task) throw new Error('DataForSEO no devolvió resultados.');
   const cost = num(task.cost) ?? 0;
   if (task.status_code !== 20000) throw Object.assign(new Error('DataForSEO no pudo completar la consulta: ' + (task.status_message ?? 'error desconocido')), {cost});
+  return {task, cost};
+}
+
+export function parseDataForSeo(json: unknown): {items: DemandItem[]; cost: number} {
+  const {task, cost} = dataForSeoTask(json);
   const seen = new Set<string>();
   const items: DemandItem[] = [];
   for (const raw of Array.isArray(task.result) ? task.result : []) {

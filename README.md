@@ -10,11 +10,12 @@ Radar de demanda de KODEX: cuántas veces se busca cada producto en Google desde
 - **Un producto:** búsquedas al mes, 12 meses de historial, tendencia, mejor mes, CPC y variantes.
 - **Comparar:** hasta 5 productos en la misma gráfica (búsquedas o índice 100) y mapa de temporada.
 - **Lista:** hasta 1,000 palabras en una sola consulta a DataForSEO, con matriz de oportunidad, mapa de calor por mes, tabla ordenable y exportación CSV.
+- **Por días:** eliges un mes y ves cada día (Google Trends × total mensual de Google Ads, estimado), con día pico, mejor día de la semana y efecto quincena.
 - **Caché de 30 días:** una palabra ya consultada sale gratis durante 30 días.
 - **Límite diario de gasto** (`DAILY_BUDGET_USD`, 1 USD por defecto) e historial compartido del equipo.
 - **Usuarios:** el administrador crea cuentas para empleados; contraseñas con PBKDF2 y sesiones en cookie HttpOnly.
 
-Los datos vienen de DataForSEO · Google Ads Search Volume (ubicación 2214, República Dominicana). Las claves de DataForSEO solo existen como secretos en Cloudflare; el navegador nunca las ve. Ver `demand-api/README.md` para la instalación.
+Los datos vienen de DataForSEO · Google Ads Search Volume y Google Trends Explore (ubicación 2214, República Dominicana). Las claves de DataForSEO solo existen como secretos en Cloudflare; el navegador nunca las ve. Ver `demand-api/README.md` para la instalación.
 
 ## Estructura
 

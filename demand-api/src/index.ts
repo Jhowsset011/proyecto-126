@@ -1,4 +1,5 @@
 // KODEX Radar en Cloudflare: sirve la página, gestiona el login y consulta DataForSEO de forma segura.
+import {DAILY_MAX_KEYWORDS, parseTrends, todayRD, validDailyRange} from '../../lib/daily';
 import {DO_LOCATION_CODE, MAX_COMPARE, MAX_KEYWORDS, normalizeKeyword, parseDataForSeo, prepareKeywords, type DemandItem, type SearchMode} from '../../lib/demand';
 import {clearFailures, createSession, hashPassword, recordFailure, sessionCookie, sessionUser, tooManyAttempts, sameSecret, validateName, validatePassword, validateUsername, verifyPassword} from './auth';
 import {addSpend, cacheGet, cacheGetMany, cachePut, ensureSchema, getSearch, listSearches, publicUser, saveSearch, spentToday, type UserRow} from './db';
@@ -12,7 +13,7 @@ export interface Env {
   DAILY_BUDGET_USD?: string;
 }
 
-const API = 'https://api.dataforseo.com/v3/keywords_data/google_ads';
+const API = 'https://api.dataforseo.com/v3/keywords_data';
 const MAX_BODY = 160 * 1024; // 1.000 palabras de hasta 80 caracteres
 const RELATED_LIMIT = 30;
 
@@ -44,12 +45,13 @@ async function ensureBudget(env: Env) {
   if ((await spentToday(env.DB)) >= budget) throw new HttpError(429, `Se alcanzó el límite de gasto diario (${budget} USD). Vuelve a intentarlo mañana o sube el límite en Cloudflare.`);
 }
 
-async function callDataForSeo(env: Env, endpoint: 'search_volume' | 'keywords_for_keywords', task: Record<string, unknown>) {
+// Llama a un endpoint «live» de DataForSEO, anota el gasto y devuelve la respuesta ya leída.
+async function callDataForSeo<T extends {cost: number}>(env: Env, path: string, task: Record<string, unknown>, parse: (json: unknown) => T): Promise<T> {
   if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new HttpError(500, 'Faltan las credenciales de DataForSEO en Cloudflare (DATAFORSEO_LOGIN y DATAFORSEO_PASSWORD).');
   await ensureBudget(env);
   let res: Response;
   try {
-    res = await fetch(`${API}/${endpoint}/live`, {
+    res = await fetch(`${API}/${path}/live`, {
       method: 'POST',
       headers: {Authorization: 'Basic ' + btoa(`${env.DATAFORSEO_LOGIN}:${env.DATAFORSEO_PASSWORD}`), 'Content-Type': 'application/json'},
       body: JSON.stringify([{location_code: DO_LOCATION_CODE, ...task}]),
@@ -62,7 +64,7 @@ async function callDataForSeo(env: Env, endpoint: 'search_volume' | 'keywords_fo
   if (res.status === 402) throw new HttpError(502, 'Saldo insuficiente en DataForSEO. Recarga la cuenta.');
   if (!res.ok) throw new HttpError(502, `DataForSEO respondió con error HTTP ${res.status}.`);
   try {
-    const parsed = parseDataForSeo(await res.json());
+    const parsed = parse(await res.json());
     await addSpend(env.DB, parsed.cost);
     return parsed;
   } catch (e) {
@@ -85,7 +87,7 @@ async function volume(env: Env, user: UserRow, body: Record<string, unknown>) {
   let cost = 0;
   if (missing.length) {
     // Todas las palabras nuevas van en UNA sola consulta (DataForSEO cobra por consulta).
-    const parsed = await callDataForSeo(env, 'search_volume', {keywords: missing});
+    const parsed = await callDataForSeo(env, 'google_ads/search_volume', {keywords: missing}, parseDataForSeo);
     cost = parsed.cost;
     for (const item of parsed.items) fresh.set(item.keyword, item);
     // También se guardan las palabras sin datos, para no pagar otra vez por ellas.
@@ -101,12 +103,29 @@ async function related(env: Env, body: Record<string, unknown>) {
   if (keyword.length < 2 || keyword.length > 80) throw new HttpError(400, 'Escribe un producto de entre 2 y 80 caracteres.');
   const hit = await cacheGet<DemandItem[]>(env.DB, 'rel', keyword);
   if (hit) return {keyword, items: hit, cached: true};
-  const items = (await callDataForSeo(env, 'keywords_for_keywords', {keywords: [keyword], sort_by: 'search_volume'})).items
+  const items = (await callDataForSeo(env, 'google_ads/keywords_for_keywords', {keywords: [keyword], sort_by: 'search_volume'}, parseDataForSeo)).items
     .sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1))
     .slice(0, RELATED_LIMIT);
   await cachePut(env.DB, 'rel', [[keyword, items]]);
   return {keyword, items, cached: false};
 }
+
+// Vista por días: índice diario de Google Trends (0–100) para 1 a 5 palabras en un rango de fechas.
+// Los días ya cerrados no cambian: se guardan un año. Si el rango llega a los últimos días, solo 1 día.
+async function daily(env: Env, body: Record<string, unknown>) {
+  const {keywords} = prepareKeywords(body.keywords, DAILY_MAX_KEYWORDS);
+  if (!keywords.length) throw new HttpError(400, 'Escribe al menos un producto.');
+  const today = todayRD();
+  const {from, to} = validDailyRange(body.from, body.to, today);
+  const key = `${from}|${to}|${keywords.join('|')}`;
+  const hit = await cacheGet<DayPointList>(env.DB, 'day', key);
+  if (hit) return {keywords, from, to, days: hit, cost: 0, cached: true};
+  const parsed = await callDataForSeo(env, 'google_trends/explore', {keywords, date_from: from, date_to: to, type: 'web', item_types: ['google_trends_graph']}, j => parseTrends(j, keywords));
+  const recent = Date.parse(today) - Date.parse(to) < 4 * 86400000;
+  await cachePut(env.DB, 'day', [[key, parsed.days]], (recent ? 1 : 365) * 86400000);
+  return {keywords, from, to, days: parsed.days, cost: parsed.cost, cached: false};
+}
+type DayPointList = ReturnType<typeof parseTrends>['days'];
 
 // ---------- Usuarios ----------
 const countUsers = async (db: D1Database) => (await db.prepare('SELECT COUNT(*) AS n FROM users').first<{n: number}>())?.n ?? 0;
@@ -213,6 +232,7 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
 
   if (pathname === '/api/volume' && method === 'POST') return json({...(await volume(env, user, await readBody(request))), spentToday: await spentToday(env.DB), budget: budgetOf(env)});
   if (pathname === '/api/related' && method === 'POST') return json({...(await related(env, await readBody(request))), spentToday: await spentToday(env.DB), budget: budgetOf(env)});
+  if (pathname === '/api/daily' && method === 'POST') return json({...(await daily(env, await readBody(request))), spentToday: await spentToday(env.DB), budget: budgetOf(env)});
   if (pathname === '/api/history' && method === 'GET') return json(await listSearches(env.DB, Math.max(0, Number(url.searchParams.get('offset')) || 0)));
   if (pathname === '/api/history/item' && method === 'GET') {
     const found = await getSearch(env.DB, Number(url.searchParams.get('id')) || 0);

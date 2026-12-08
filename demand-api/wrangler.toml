@@ -19,10 +19,10 @@ run_worker_first = ["/api/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "kodex-radar"
-# Sustituir por el "Database ID" de la base D1 "kodex-radar" creada en Cloudflare (no es secreto).
+# "Database ID" de la base D1 "kodex-radar" (no es secreto).
 database_id = "a239cb9a-7407-4237-97ce-2f8eadaa6ef2"
 
-# Subdominio: añadir cuando el dominio esté en Cloudflare, por ejemplo:
-# [[routes]]
-# pattern = "radar.kodex.com.do"
-# custom_domain = true
+# Subdominio propio (la zona kodex.com.do está en Cloudflare). El despliegue crea el registro DNS y el certificado https.
+[[routes]]
+pattern = "radar.kodex.com.do"
+custom_domain = true

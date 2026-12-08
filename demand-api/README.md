@@ -23,7 +23,7 @@ Un solo Worker sirve la página (carpeta `dist-app/`, compilada con `npm run bui
    - Variable de compilación `NODE_VERSION = 22`.
 3. Settings → Variables and Secrets (tipo *Secret*): `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD` (DataForSEO → API Access) y `SETUP_CODE` (código largo inventado, solo para crear el primer administrador).
 4. Abrir la dirección del Worker y crear el administrador.
-5. Dominio propio: descomentar `[[routes]]` en `wrangler.toml` cuando la zona esté en Cloudflare.
+5. Dominio propio: `radar.kodex.com.do`, definido en `[[routes]]` de `wrangler.toml` (la zona `kodex.com.do` está en Cloudflare).
 
 ## Desarrollo local
 `demand-api/.dev.vars` (no se sube) con `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD` y `SETUP_CODE`; luego `npm run build:app` y `npx wrangler dev` dentro de `demand-api/`.

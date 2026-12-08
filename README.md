@@ -1,122 +1,48 @@
-# Proyecto 126 · KODEX Radar en GitHub Pages
+# KODEX Radar
 
-Aplicación que se ejecuta directamente en **https://jhowsset011.github.io/proyecto-126/**, sin redirigir ni cargar la aplicación de otro alojamiento.
+Radar de demanda de KODEX: cuántas veces se busca cada producto en Google desde República Dominicana.
 
-## Demanda en Google (DataForSEO)
-
-Pantalla principal: búsquedas mensuales en Google desde RD, tendencia de 12 meses, mejor mes, nivel de demanda, variantes y comparación de hasta 5 productos. Los datos llegan desde el servidor `demand-api/` (Cloudflare Worker), que guarda las credenciales de DataForSEO; la página nunca las contiene. La versión con login (`npm run build:app`) se publica en Cloudflare junto al servidor y usa una base de datos D1; la versión de GitHub Pages funciona en modo ejemplo con los datos reales de la prueba de `tests/fixtures/`. Ver `demand-api/README.md`.
-
-## Buscador por producto
-
-El buscador acepta marcas, modelos o frases como «monitor MSI» e «impresora Epson». Cada consulta guarda un informe con sugerencias reales de Google y su clasificación lingüística. El catálogo y el tráfico de KODEX no intervienen en ese informe.
-
-Los volúmenes automáticos por país, el histórico mensual, las publicaciones de vendedores, las solicitudes públicas y los comentarios **no están conectados**. Se muestran como pendientes; los enlaces de comprobación externa no se cuentan como datos. Para automatizar estas métricas hará falta una fuente autorizada y un servicio que proteja sus credenciales. La lista de competidores se añadirá posteriormente. No se suman variantes importadas como tamaño del mercado.
-
-## Versión GitHub Pages
-
-- React y TypeScript compilados como archivos estáticos en `docs/`.
-- Google Autocomplete consultado directamente desde el navegador mediante su respuesta pública JSONP. Español, preferencia de región RD; no verifica la ubicación de los usuarios ni mide búsquedas mensuales.
-- Catálogo KODEX consultado directamente con CORS, clasificación conservadora de productos completos y precios normalizados.
-- Se intenta consultar Trends RSS. Si la fuente no autoriza consultas entre sitios, se registra el fallo; no se inventan resultados ni se usa un proxy externo.
-- Importación CSV/TSV o texto pegado, con volúmenes exactos o rangos, país declarado, fuente y período.
-- Historial y favoritos en **IndexedDB del navegador**. Persisten al recargar, pero no se sincronizan entre dispositivos ni con el alojamiento anterior. El navegador puede eliminar almacenamiento; usa los respaldos.
-- Exportar/restaurar respaldo JSON desde Historial. La restauración combina registros y conserva los existentes; omite duplicados. Los respaldos son privados: no subirlos a GitHub.
-- Sin inicio de sesión. Quien tenga acceso a este perfil del navegador puede leer sus análisis.
-- Escaneo manual mientras la página está abierta. Sin claves privadas en el cliente, llamadas al servidor anterior, telemetría ni cron en segundo plano.
-
-Las sugerencias son pistas, no conteos de compradores. Para comparar demanda se necesitan volúmenes importados de RD. La intención se infiere del lenguaje y no constituye probabilidad de conversión.
-
-## Construir y publicar
-
-```sh
-npm ci
-npm run build:pages
-npm test
-node node_modules/typescript/bin/tsc --noEmit
-```
-
-`pages-app/` contiene la interfaz y el motor local. `lib/radar.ts` comparte el análisis de consultas, categorías y precios. `scripts/build-pages.mjs` produce `docs/index.html`, `docs/assets/`, `docs/favicon.svg` y `.nojekyll`. Los archivos compilados se incluyen en Git porque Pages está configurado para publicar `main:/docs`. El build conserva `docs/PLATFORM.md`.
-
-La configuración `base: /proyecto-126/` mantiene los recursos en el mismo dominio y subdirectorio. No hay redirección, iframe remoto ni backend necesario para esta versión.
-
-## Historial del alojamiento anterior
-
-El código anterior con servidor y D1 se conserva en `app/`, `worker/` y `db/` como referencia y alternativa de alojamiento. Sus datos no se borran ni se transfieren automáticamente al origen de GitHub. El desarrollo y la publicación de la versión con servidor están documentados en `docs/PLATFORM.md`.
-
----
-
-## Documentación de la versión anterior con servidor
-
-# KODEX Radar RD
-
-Aplicación nueva para descubrir productos y analizar señales comerciales en República Dominicana. No depende del proyecto anterior de Muse y no migra ni modifica su historial.
+- **Versión con login:** https://radar.kodex.com.do (Cloudflare Worker + base de datos D1).
+- **Versión de ejemplo:** https://jhowsset011.github.io/proyecto-126/ (GitHub Pages, sin login, con datos reales de una prueba).
 
 ## Qué hace
 
-- Escaneo manual de 14 categorías tecnológicas/gaming, con el mismo número de consultas por categoría.
-- Google Autocomplete, con DuckDuckGo Autocomplete como respaldo, para descubrir términos (sin equiparar sugerencias con volumen).
-- Google Trends RSS DO para detectar tendencias tecnológicas generales.
-- Cruce con el catálogo público KODEX, precios monetarios normalizados y clasificación conservadora de productos completos.
-- Búsqueda web opcional con Brave; exige `BRAVE_SEARCH_API_KEY` como secreto del servidor. Sin clave muestra «Sin conectar».
-- Importación CSV/TSV UTF-8 o UTF-16 de Keyword Planner, con país declarado, fuente y mes de referencia. Conserva rangos y rechaza volúmenes inválidos y archivos repetidos.
-- Clasificación explicable de intención por lenguaje: compra explícita, evaluación comercial o exploratoria. No calcula probabilidades de compra.
-- Seguimiento privado por usuario, historial paginado, exportación CSV y fuentes con estado por categoría.
+- **Un producto:** búsquedas al mes, 12 meses de historial, tendencia, mejor mes, CPC y variantes.
+- **Comparar:** hasta 5 productos en la misma gráfica (búsquedas o índice 100) y mapa de temporada.
+- **Lista:** hasta 1,000 palabras en una sola consulta a DataForSEO, con matriz de oportunidad, mapa de calor por mes, tabla ordenable y exportación CSV.
+- **Caché de 30 días:** una palabra ya consultada sale gratis durante 30 días.
+- **Límite diario de gasto** (`DAILY_BUDGET_USD`, 1 USD por defecto) e historial compartido del equipo.
+- **Usuarios:** el administrador crea cuentas para empleados; contraseñas con PBKDF2 y sesiones en cookie HttpOnly.
 
-No hay datos de demanda simulados, índice de máximo 100%, estimaciones de personas únicas, ni censo de redes sociales. La presencia de una página comercial no cuenta como demanda de consumidores.
+Los datos vienen de DataForSEO · Google Ads Search Volume (ubicación 2214, República Dominicana). Las claves de DataForSEO solo existen como secretos en Cloudflare; el navegador nunca las ve. Ver `demand-api/README.md` para la instalación.
 
-## Empezar
+## Estructura
 
-1. Abre el sitio privado e inicia sesión con ChatGPT.
-2. Pulsa **Escanear ahora** para obtener términos y el cruce con inventario. Los fallos se registran por fuente.
-3. Exporta búsquedas de Keyword Planner filtradas por República Dominicana.
-4. Usa **Importar datos**, selecciona el archivo y declara el período y la ventana del promedio en el nombre de fuente.
-5. Revisa consultas, intención y evidencia; guarda productos para validar con una oferta real.
+| Carpeta | Contenido |
+| --- | --- |
+| `pages-app/` | Interfaz (React 19 + TypeScript + Vite + Recharts). |
+| `demand-api/` | Servidor (Cloudflare Worker): login, D1, caché y llamada a DataForSEO. |
+| `lib/` | Lógica compartida: limpieza de palabras, resumen de datos, intención. |
+| `tests/` | Pruebas con `node --test` y una D1 simulada sobre SQLite. |
+| `docs/` | Versión de ejemplo compilada para GitHub Pages (`main:/docs`). |
 
-Importación mínima:
-
-```csv
-consulta,volumen,producto,categoria,volumen anterior
-```
-
-También se admiten `Keyword` / `Avg. monthly searches` y sus equivalentes en español. `producto`, `categoria` y `volumen anterior` son opcionales. Las sumas de consultas pueden solaparse por variantes cercanas; no son tamaño total de mercado. La variación se calcula únicamente con volúmenes exactos y un valor anterior positivo, cuya comparabilidad declara quien importa.
-
-## Arquitectura
-
-React + Vinext, TypeScript, Cloudflare Worker y D1. El sitio es privado en Sites. Cada registro y seguimiento se vincula al ID de usuario inyectado por la plataforma; los endpoints rechazan visitantes anónimos. El estado se guarda en D1, no en el navegador. Las importaciones y exploraciones se añaden al historial. Un escaneo registra su transición de iniciado a completo/fallido; los escaneos completos anteriores se conservan.
-
-- `app/page.tsx`, `app/globals.css`: interfaz responsive.
-- `lib/radar.ts`: clasificación, CSV, moneda, categorías y validación de enlaces.
-- `lib/server.ts`: recolectores y acceso a datos.
-- `app/api/`: dashboard, escaneo, importación, exploración y seguimiento.
-- `db/schema.ts`, `drizzle/`: esquema y migración de D1.
-- `tests/domain.test.mjs`: regresiones del motor.
-- `.openai/hosting.json`: identidad del sitio y binding D1 `DB`.
-
-## Desarrollo y publicación
-
-Node >=22.13, dependencias bloqueadas con npm. `npm ci`, `npm run dev`. Para cambios de esquema: `npm run db:generate`, revisar SQL y aplicar solo migraciones pendientes en la base local de vista previa. La documentación de operación del starter está en `docs/PLATFORM.md`.
-
-Pruebas:
+## Comandos
 
 ```sh
-node --test tests/domain.test.mjs
-node node_modules/typescript/bin/tsc --noEmit
+npm ci
+npm test
+npm run typecheck
+npm run lint
+npm run build:app     # versión con login → dist-app/ (la sirve el Worker)
+npm run build:pages   # versión de ejemplo → docs/
+npm run dev           # compila y arranca el Worker en local
 ```
 
-Publicar mediante la habilidad Sites y sus helpers de instalación, build, sincronización y despliegue privado. El repositorio de Sites mantiene la procedencia exacta del despliegue; este repositorio GitHub conserva el código fuente del mismo proyecto. No subir `.wrangler`, credenciales, bases de datos locales, `.env`, `node_modules` ni `dist`.
+## Publicación
 
-## Fuentes y límites
+Cloudflare Workers Builds publica automáticamente cada cambio en la rama de producción:
 
-- Catálogo: https://gaming.kodex.com.do/js/productos.json
-- Autocomplete: Google con idioma español y preferencia `gl=do`; DuckDuckGo de respaldo general, sin afirmar ubicación dominicana; no verifica el país de los usuarios ni ofrece volúmenes. https://support.google.com/websearch/answer/7368877?hl=es
-- Trends RSS: solo tendencias generales; que no haya coincidencias no demuestra demanda cero. https://support.google.com/trends/answer/4365533?hl=es
-- Brave: `country=ALL`, contexto RD en la consulta y filtro por dominio/contenido y categoría. No se usa un código de país no soportado. https://api-dashboard.search.brave.com/api-reference/web/search/get
+- Build: `npm ci && npm run build:app`
+- Deploy: `npx wrangler deploy --config demand-api/wrangler.toml`
 
-El catálogo puede tener clasificación incorrecta; solo se aceptan títulos compatibles con productos completos y se excluyen consumibles/accesorios identificados. Si no hay coincidencias no se afirma que el negocio carezca del producto. Las señales web y de redes requieren revisión del enlace original, no constituyen un censo ni ventas verificadas.
-
-## Pendientes externos
-
-- Conectar una clave de Brave para evidencia web automática. El secreto se configura en Sites, nunca en el cliente ni en GitHub.
-- Importar volúmenes de búsqueda reales para medir demanda por producto.
-- La primera versión se ejecuta manualmente; no se ha activado escaneo diario ni alertas comerciales con datos insuficientes.
-- No se ha integrado conversión, margen, costo de importación ni ventas. Estos datos son necesarios para recomendar compras de inventario.
+Secretos (solo se escriben en Cloudflare, nunca en el código ni en chats): `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD`, `SETUP_CODE`.

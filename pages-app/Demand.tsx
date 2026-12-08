@@ -3,7 +3,7 @@ import {AlertCircle, History, ArrowDownRight, ArrowRight, ArrowUpRight, Calendar
 import {CACHE_DAYS, MAX_COMPARE, MAX_KEYWORDS, monthLabel, normalizeKeyword, parseDataForSeo, prepareKeywords, splitKeywordText, summarize, type DemandItem, type DemandSummary, type Rejected, type SearchMode} from '../lib/demand';
 import sample from '../tests/fixtures/search_volume_do.json';
 import {apiFetch, serverMode} from './auth';
-import {COLORS, CpcChart, HBars, IntentChart, SeasonChart, Spark, TrendChart, fmt} from './DemandCharts';
+import {COLORS, CpcChart, HBars, IntentChart, SeasonChart, SeasonHeatmap, Spark, TrendChart, fmt} from './DemandCharts';
 import {ListReport, type ListMeta} from './DemandList';
 
 const LEVEL: Record<DemandSummary['level'], {label: string; tone: string}> = {alta: {label: 'Demanda alta', tone: 'mint'}, media: {label: 'Demanda media', tone: 'amber'}, baja: {label: 'Demanda baja', tone: 'muted'}, sin_datos: {label: 'Sin datos', tone: 'muted'}};
@@ -194,6 +194,7 @@ export function DemandView() {
         <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">RANKING</span><h2>Búsquedas al mes</h2></div></div><HBars rows={[...result.items].sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1)).map(i => ({label: i.keyword, value: i.searchVolume ?? 0, color: COLORS[result.items.indexOf(i) % COLORS.length]}))} unit="búsquedas/mes" /></article>
         <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">VALOR COMERCIAL</span><h2>Coste por clic</h2></div></div><CpcChart items={result.items} colors={result.items.map(i => i.keyword)} /></article>
       </div>
+      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">MAPA DE CALOR</span><h2>Temporada de cada producto</h2></div></div><SeasonHeatmap items={result.items} /></article>
       <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">DETALLE</span><h2>Resumen por producto</h2></div></div><VariantsTable items={[...result.items].sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1))} colors={result.items.map(i => i.keyword)} onAnalyze={showItem} /></article>
       <Notes />
     </section>}

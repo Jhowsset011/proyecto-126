@@ -2,7 +2,7 @@
 import {useMemo, useState} from 'react';
 import {AlertCircle, ArrowDown, ArrowUp, Download, GitCompare, ListChecks, Search, Sparkles, TrendingUp, Trophy} from 'lucide-react';
 import {CACHE_DAYS, listStats, monthLabel, summarize, type DemandItem, type DemandSummary, type Rejected} from '../lib/demand';
-import {Spark, HBars, IntentChart, fmt} from './DemandCharts';
+import {Spark, HBars, IntentChart, OpportunityMatrix, SeasonHeatmap, fmt} from './DemandCharts';
 
 export type ListMeta = {rejected: Rejected[]; duplicates: number; cost: number | null; fromCache: number; spentToday: number | null; budget: number | null};
 type Item = DemandItem & {cached?: boolean};
@@ -98,6 +98,8 @@ export function ListReport({items, meta, demo, onAnalyze, onCompare}: {items: It
           {rising.length ? <HBars rows={rising.map(r => ({label: r.item.keyword, value: r.s.trendPct ?? 0, color: '#6be2bc'}))} unit="% de subida" /> : <p className="helper padded">Ninguna palabra con 50 búsquedas al mes o más está subiendo un 15 % o más.</p>}
           <p className="dm-foot">Solo palabras con al menos 50 búsquedas al mes: últimos 3 meses frente a los 3 anteriores.</p></article>
       </div>
+      <article className="panel span-2"><div className="panel-header"><div><span className="section-eyebrow">MATRIZ DE OPORTUNIDAD</span><h2>¿Dónde está la oportunidad?</h2></div></div><OpportunityMatrix items={items} /></article>
+      <article className="panel span-2"><div className="panel-header"><div><span className="section-eyebrow">MAPA DE CALOR</span><h2>¿Qué se busca en cada época del año?</h2></div></div><SeasonHeatmap items={items} /></article>
       <article className="panel span-2"><div className="panel-header"><div><span className="section-eyebrow">INTENCIÓN</span><h2>¿Buscan para comprar o para informarse?</h2></div></div><IntentChart items={items} noun="palabras" /></article>
     </div>
 

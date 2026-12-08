@@ -1,53 +1,20 @@
-# Dependencies
-/node_modules/
-/.pnp
-.pnp.*
-# Keep authored Yarn tooling if the project adopts Yarn.
-/.yarn/*
-!/.yarn/patches/
-!/.yarn/plugins/
-!/.yarn/releases/
-!/.yarn/versions/
-
-# Generated builds and framework state
-/dist/
-/dist-app/
-/.next/
-/.vinext/
-/out/
-next-env.d.ts
+# Dependencias y compilados
+node_modules/
+dist-app/
 *.tsbuildinfo
+coverage/
 
-# Test output
-/coverage/
-
-# Package-manager logs
+# Logs
 npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.pnpm-debug.log*
 
-# Local environment and keys
+# Secretos y estado local (nunca se suben)
 .env*
 .dev.vars*
 *.pem
-
-# Checkout-local tool state
-/.wrangler/
-/.sites-runtime/
-
-# Workspace scaffolding and publication archives
-/.agents/
-/.codex/
-/outputs/
-/work/
-
-# OS metadata
-.DS_Store
-
-# Keep example configuration only; no credentials or databases.
-!.env.example
+.wrangler/
 *.db
 *.db-shm
 *.db-wal
-.wrangler/
+
+# Sistema
+.DS_Store

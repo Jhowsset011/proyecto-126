@@ -9,6 +9,7 @@ async function load(entry) {
   return import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
 }
 const D = await load('../lib/demand.ts');
+const {intentFor} = await load('../lib/intent.ts');
 const worker = (await load('../demand-api/src/index.ts')).default;
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/search_volume_do.json', import.meta.url), 'utf8'));
 const byKeyword = k => D.parseDataForSeo(fixture).items.find(i => i.keyword === k);
@@ -56,6 +57,14 @@ test('listas: se separan por líneas, comas o tabuladores y se descartan las inv
   assert.equal(st.total, 28);
   assert.equal(st.top.keyword, 'ps5');
   assert.equal(st.levels.alta + st.levels.media + st.levels.baja + st.levels.sin_datos, 28);
+});
+
+test('intención: no confunde consultas informativas con compra', () => {
+  assert.equal(intentFor('cómo reparar monitor precio').level, 'exploratoria');
+  assert.equal(intentFor('dónde comprar monitor').level, 'alta');
+  assert.equal(intentFor('monitor precio RD').level, 'media');
+  assert.equal(intentFor('monitor gamer 144hz').level, 'exploratoria');
+  assert.equal(intentFor('qué es una impresora láser').level, 'exploratoria');
 });
 
 test('errores de DataForSEO se informan en español', () => {

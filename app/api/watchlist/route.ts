@@ -1,3 +1,0 @@
-import {database,user,validWrite,fail} from '../../../lib/server';
-import {normalize} from '../../../lib/radar';
-export async function POST(req:Request){try{validWrite(req);const owner=user(req),body=await req.json() as {term:string;active:boolean};const term=normalize(body.term).slice(0,120);if(!term)throw new Error('Falta el producto.');if(body.active)await database().prepare('INSERT OR IGNORE INTO watchlist(id,owner,term,created_at) VALUES(?,?,?,?)').bind(crypto.randomUUID(),owner,term,new Date().toISOString()).run();else await database().prepare('DELETE FROM watchlist WHERE owner=? AND term=?').bind(owner,term).run();return Response.json({ok:true});}catch(e){return fail(e);}}

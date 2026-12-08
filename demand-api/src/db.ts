@@ -11,6 +11,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS spend (day TEXT PRIMARY KEY, amount REAL NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS searches (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), keywords TEXT NOT NULL, compare INTEGER NOT NULL, items TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS searches_created ON searches(created_at)`,
+  `CREATE TABLE IF NOT EXISTS daily_searches (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, keywords TEXT NOT NULL, month TEXT NOT NULL, created_at TEXT NOT NULL)`,
 ];
 
 const ready = new WeakSet<D1Database>();
@@ -79,4 +80,15 @@ export async function listSearches(db: D1Database, offset: number, limit = 20) {
 export async function getSearch(db: D1Database, id: number) {
   const r = await db.prepare('SELECT compare, items FROM searches WHERE id = ?').bind(id).first<{compare: number; items: string}>();
   return r ? {mode: CODE_MODE[r.compare] ?? 'uno', items: JSON.parse(r.items) as DemandItem[]} : null;
+}
+
+// Historial de «Demanda por días» y «Calendario de pronóstico» (se reabre gratis: los datos están en caché).
+export type DailyKind = 'dias' | 'pronostico';
+export async function saveDailySearch(db: D1Database, userId: number, kind: DailyKind, keywords: string[], month: string) {
+  await db.prepare('INSERT INTO daily_searches (user_id, kind, keywords, month, created_at) VALUES (?, ?, ?, ?, ?)').bind(userId, kind, JSON.stringify(keywords), month, new Date().toISOString()).run();
+}
+export async function listDailySearches(db: D1Database, kind: DailyKind, limit = 15) {
+  const {results} = await db.prepare('SELECT d.id, d.keywords, d.month, d.created_at, u.name AS user_name FROM daily_searches d JOIN users u ON u.id = d.user_id WHERE d.kind = ? ORDER BY d.id DESC LIMIT ?')
+    .bind(kind, limit).all<{id: number; keywords: string; month: string; created_at: string; user_name: string}>();
+  return {items: results.map(r => ({id: r.id, keywords: JSON.parse(r.keywords) as string[], month: r.month, createdAt: r.created_at, userName: r.user_name}))};
 }

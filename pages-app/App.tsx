@@ -1,26 +1,32 @@
 // Estructura de KODEX Radar: menú lateral, barra superior y las tres secciones.
 import {useState} from 'react';
-import {BookOpen, ChevronRight, Globe, LogOut, Menu, Radar, ShieldCheck, TrendingUp, Users} from 'lucide-react';
+import {BookOpen, CalendarClock, CalendarRange, ChevronRight, Globe, LogOut, Menu, Radar, ShieldCheck, TrendingUp, Users} from 'lucide-react';
 import {DemandView} from './Demand';
 import {MethodView} from './Method';
+import {DailyPage} from './DemandDaily';
+import {ForecastPage} from './Forecast';
 import {UsersView, AccountPanel} from './Users';
 import type {User} from './auth';
 import kodexLogo from './assets/kodex-logo.png';
 
 export const VERSION = '3.0.0';
-type Nav = 'demanda' | 'metodo' | 'usuarios' | 'cuenta';
+type Nav = 'demanda' | 'dias' | 'pronostico' | 'metodo' | 'usuarios' | 'cuenta';
 
 const PAGES: Record<Nav, {title: React.ReactNode; text: string}> = {
   demanda: {title: <>Mide la demanda real de <em>tu producto.</em></>, text: 'Búsquedas mensuales en Google desde República Dominicana: un producto, una comparación o una lista de hasta 1,000 palabras.'},
+  dias: {title: <>La demanda <em>día a día.</em></>, text: 'Elige hasta 5 productos y un mes: búsquedas estimadas de cada día, calendario, quincena, día de la semana y comparación con el mes anterior.'},
+  pronostico: {title: <>Adelántate a los <em>días fuertes.</em></>, text: 'Pronóstico de qué días se buscará más cada producto, aprendido de cómo se movió el mercado: día de la semana, quincena y fechas comerciales de RD.'},
   metodo: {title: 'Datos claros. Decisiones propias.', text: 'De dónde sale cada número, cómo leerlo, cuánto cuesta y cuáles son sus límites.'},
   usuarios: {title: 'Tu equipo, con acceso seguro.', text: 'Crea usuarios para tus empleados, asigna roles y desactiva accesos cuando haga falta.'},
   cuenta: {title: 'Tu cuenta.', text: 'Cambia tu contraseña. Se cerrarán tus sesiones en otros dispositivos.'},
 };
 
 export default function App({user, onLogout}: {user?: User; onLogout?: () => Promise<void>} = {}) {
-  const [nav, setNav] = useState<Nav>('demanda'), [mobile, setMobile] = useState(false);
+  const [nav, setNav] = useState<Nav>('demanda'), [mobile, setMobile] = useState(false), [preset, setPreset] = useState<{keywords: string[]; n: number} | undefined>();
   const navs: {id: Nav; label: string; icon: typeof Radar}[] = [
     {id: 'demanda', label: 'Demanda en Google', icon: TrendingUp},
+    {id: 'dias', label: 'Demanda por días', icon: CalendarRange},
+    {id: 'pronostico', label: 'Calendario de pronóstico', icon: CalendarClock},
     {id: 'metodo', label: 'Fuentes y método', icon: BookOpen},
     ...(user?.role === 'admin' ? [{id: 'usuarios' as const, label: 'Usuarios', icon: Users}] : user ? [{id: 'cuenta' as const, label: 'Mi cuenta', icon: Users}] : []),
   ];
@@ -55,7 +61,9 @@ export default function App({user, onLogout}: {user?: User; onLogout?: () => Pro
       <main>
         {!user && <div className="local-storage-note"><Radar size={15} /><span>Versión pública de ejemplo · Datos reales de una prueba en DataForSEO</span></div>}
         <div className="page-heading"><div><div className="eyebrow"><span className="little-line" /> INTELIGENCIA PARA VENDER MEJOR</div><h1>{page.title}</h1><p>{page.text}</p></div></div>
-        {nav === 'demanda' && <DemandView />}
+        {nav === 'demanda' && <DemandView onDays={k => {setPreset({keywords: k, n: Date.now()}); go('dias');}} onForecast={k => {setPreset({keywords: k, n: Date.now()}); go('pronostico');}} />}
+        {nav === 'dias' && <DailyPage key={'d' + (preset?.n ?? 0)} preset={preset} />}
+        {nav === 'pronostico' && <ForecastPage key={'p' + (preset?.n ?? 0)} preset={preset} />}
         {nav === 'metodo' && <MethodView />}
         {nav === 'usuarios' && user && <UsersView me={user} />}
         {nav === 'cuenta' && user && <div className="users-view"><AccountPanel /></div>}

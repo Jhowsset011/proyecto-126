@@ -1,11 +1,10 @@
 import {useEffect, useState} from 'react';
-import {AlertCircle, History, ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, GitCompare, List, Loader2, Plus, Search, Sparkles, TrendingUp, X} from 'lucide-react';
+import {AlertCircle, CalendarClock, CalendarRange, History, ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, GitCompare, List, Loader2, Plus, Search, Sparkles, TrendingUp, X} from 'lucide-react';
 import {CACHE_DAYS, MAX_COMPARE, MAX_KEYWORDS, monthLabel, normalizeKeyword, parseDataForSeo, prepareKeywords, splitKeywordText, summarize, type DemandItem, type DemandSummary, type Rejected, type SearchMode} from '../lib/demand';
 import sample from '../tests/fixtures/search_volume_do.json';
 import {apiFetch, serverMode} from './auth';
 import {COLORS, CpcChart, HBars, IntentChart, SeasonChart, SeasonHeatmap, Spark, TrendChart, fmt} from './DemandCharts';
 import {ListReport, type ListMeta} from './DemandList';
-import {DailyPanel} from './DemandDaily';
 
 const LEVEL: Record<DemandSummary['level'], {label: string; tone: string}> = {alta: {label: 'Demanda alta', tone: 'mint'}, media: {label: 'Demanda media', tone: 'amber'}, baja: {label: 'Demanda baja', tone: 'muted'}, sin_datos: {label: 'Sin datos', tone: 'muted'}};
 
@@ -23,7 +22,7 @@ function TrendText({s}: {s: DemandSummary}) {
   return <span className={'trend ' + s.trend}><Icon size={15} />{s.trendPct > 0 ? '+' : ''}{fmt(s.trendPct)}%</span>;
 }
 
-export function DemandView() {
+export function DemandView({onDays, onForecast}: {onDays?: (keywords: string[]) => void; onForecast?: (keywords: string[]) => void} = {}) {
   const [query, setQuery] = useState(''), [compare, setCompare] = useState<string[]>([]), [mode, setMode] = useState<SearchMode>('uno'), [listText, setListText] = useState('');
   const [result, setResult] = useState<Result | null>(null), [related, setRelated] = useState<Related | null>(null);
   const [busy, setBusy] = useState(false), [relatedBusy, setRelatedBusy] = useState(false), [error, setError] = useState('');
@@ -159,7 +158,7 @@ export function DemandView() {
 
     {single && s && <section className="product-report">
       <div className="report-heading"><div><span className="section-eyebrow">INFORME DE DEMANDA · RD{result?.demo ? ' · EJEMPLO' : ''}</span><h2>«{single.keyword}»</h2><p>Búsquedas mensuales en Google desde República Dominicana{single.cached ? ' · resultado guardado (sin costo)' : ''}</p></div>
-        <div className="heading-actions"><button className="btn" onClick={() => {setCompare([single.keyword]); setMode('comparar');}}><GitCompare size={16} />Comparar con…</button></div></div>
+        <div className="heading-actions">{connected && !result?.demo && onDays && <button className="btn" onClick={() => onDays([single.keyword])}><CalendarRange size={16} />Ver por días</button>}{connected && !result?.demo && onForecast && <button className="btn" onClick={() => onForecast([single.keyword])}><CalendarClock size={16} />Pronóstico</button>}<button className="btn" onClick={() => {setCompare([single.keyword]); setMode('comparar');}}><GitCompare size={16} />Comparar con…</button></div></div>
       <div className="demand-cards">
         <article className="metric"><div className="metric-top"><span>Último mes{lastPoint ? ' (' + monthLabel(lastPoint) + ')' : ''}</span><Search size={18} /></div><strong>{fmt(s.last)}</strong><p>búsquedas en Google RD</p></article>
         <article className="metric"><div className="metric-top"><span>Media de 12 meses</span><CalendarDays size={18} /></div><strong>{fmt(s.average)}</strong><p>búsquedas al mes</p></article>
@@ -168,7 +167,6 @@ export function DemandView() {
         <article className="metric"><div className="metric-top"><span>Nivel</span><Sparkles size={18} /></div><strong><span className={'badge big ' + LEVEL[s.level].tone}>{LEVEL[s.level].label}</span></strong><p>alta ≥ 1,000 · media 100–999 · baja &lt; 100</p></article>
       </div>
       <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">ÚLTIMOS 12 MESES</span><h2>Evolución de las búsquedas</h2></div></div><TrendChart items={[single]} /></article>
-      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">POR DÍAS · GOOGLE TRENDS</span><h2>¿Qué días se busca más?</h2></div></div><DailyPanel key={single.keyword} items={[single]} connected={connected && !result?.demo} /></article>
       <div className="dm-grid">
         <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">TEMPORADA</span><h2>¿En qué meses se busca más?</h2></div></div><SeasonChart item={single} /></article>
         <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">VALOR COMERCIAL</span><h2>Coste por clic en Google Ads</h2></div></div>
@@ -190,9 +188,9 @@ export function DemandView() {
     </section>}
 
     {result?.compare && <section className="product-report">
-      <div className="report-heading"><div><span className="section-eyebrow">COMPARACIÓN · RD{result.demo ? ' · EJEMPLO' : ''}</span><h2>{result.items.map(i => i.keyword).join(' vs ')}</h2><p>Búsquedas mensuales en Google desde República Dominicana</p></div></div>
+      <div className="report-heading"><div><span className="section-eyebrow">COMPARACIÓN · RD{result.demo ? ' · EJEMPLO' : ''}</span><h2>{result.items.map(i => i.keyword).join(' vs ')}</h2><p>Búsquedas mensuales en Google desde República Dominicana</p></div>
+        {connected && !result.demo && <div className="heading-actions">{onDays && <button className="btn" onClick={() => onDays(result.items.map(i => i.keyword))}><CalendarRange size={16} />Ver por días</button>}{onForecast && <button className="btn" onClick={() => onForecast(result.items.map(i => i.keyword))}><CalendarClock size={16} />Pronóstico</button>}</div>}</div>
       <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">ÚLTIMOS 12 MESES</span><h2>¿Cuál se busca más?</h2></div></div><TrendChart items={result.items} /></article>
-      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">POR DÍAS · GOOGLE TRENDS</span><h2>Día a día en el mes</h2></div></div><DailyPanel key={result.items.map(i => i.keyword).join('|')} items={result.items} connected={connected && !result.demo} /></article>
       <div className="dm-grid">
         <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">RANKING</span><h2>Búsquedas al mes</h2></div></div><HBars rows={[...result.items].sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1)).map(i => ({label: i.keyword, value: i.searchVolume ?? 0, color: COLORS[result.items.indexOf(i) % COLORS.length]}))} unit="búsquedas/mes" /></article>
         <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">VALOR COMERCIAL</span><h2>Coste por clic</h2></div></div><CpcChart items={result.items} colors={result.items.map(i => i.keyword)} /></article>
@@ -204,7 +202,8 @@ export function DemandView() {
 
     {result?.list && <ListReport items={result.items} meta={result.list} demo={result.demo}
       onAnalyze={showItem}
-      onCompare={k => {addCompare(k); window.scrollTo({top: 0, behavior: 'smooth'});}} />}
+      onCompare={k => {addCompare(k); window.scrollTo({top: 0, behavior: 'smooth'});}}
+      onDays={connected && !result.demo && onDays ? k => onDays([k]) : undefined} />}
 
     {connected && <TeamHistory key={historyKey} onError={setError} onOpen={(items, m) => {setRelated(null); setResult({items, compare: m === 'comparar', list: m === 'lista' ? {rejected: [], duplicates: 0, cost: 0, fromCache: items.length, spentToday: null, budget: null} : undefined}); setMode(m); window.scrollTo({top: 0, behavior: 'smooth'});}} />}
     {!result && <section className="panel demand-empty"><div className="empty"><div className="empty-icon"><TrendingUp size={24} /></div><h3>Escribe un producto para ver su demanda</h3><p>Verás cuántas veces se busca al mes en Google desde RD, si sube o baja, su mejor mes y sus variantes. Con «Comparar» enfrentas hasta {MAX_COMPARE} productos en la misma gráfica, y con «Lista» analizas hasta {fmt(MAX_KEYWORDS)} palabras en una sola consulta.</p></div></section>}

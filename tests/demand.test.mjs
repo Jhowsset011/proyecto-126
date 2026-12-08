@@ -11,6 +11,7 @@ async function load(entry) {
 const D = await load('../lib/demand.ts');
 const {intentFor} = await load('../lib/intent.ts');
 const Daily = await load('../lib/daily.ts');
+const F = await load('../lib/forecast.ts');
 const worker = (await load('../demand-api/src/index.ts')).default;
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/search_volume_do.json', import.meta.url), 'utf8'));
 const byKeyword = k => D.parseDataForSeo(fixture).items.find(i => i.keyword === k);
@@ -99,20 +100,20 @@ test('por días: lee Google Trends, días sin datos y rechaza datos semanales', 
   assert.deepEqual(Daily.parseTrends({status_code: 20000, tasks: [{status_code: 20000, cost: 0.009, result: [{items: []}]}]}, ['x']).days, []);
 });
 
-test('por días: meses elegibles y rango a consultar (con calibración si falta el total del mes)', () => {
-  const ads = [item('ps5', [[2025, 11, 2900], [2026, 9, 3600], [2026, 10, 3600]])];
-  const months = Daily.dailyMonths(ads, '2026-12-08');
+test('por días: meses elegibles, ventana de 3 meses y validación', () => {
+  const months = Daily.dailyMonths('2026-12-08');
+  assert.equal(months.length, 16);
   assert.deepEqual(months[0], {year: 2026, month: 12}, 'el mes en curso aparece');
-  assert.deepEqual(months.at(-1), {year: 2025, month: 11});
-  assert.deepEqual(Daily.dailyMonths(ads, '2026-12-01')[0], {year: 2026, month: 11}, 'el día 1 aún no hay un día completo');
-  assert.deepEqual(Daily.dailyWindow(ads, {year: 2026, month: 10}, '2026-12-08'), {from: '2026-10-01', to: '2026-10-31', calibration: {year: 2026, month: 10}});
-  assert.deepEqual(Daily.dailyWindow(ads, {year: 2026, month: 12}, '2026-12-08'), {from: '2026-10-01', to: '2026-12-07', calibration: {year: 2026, month: 10}}, 'mes en curso: hasta ayer y calibrado con octubre');
-  assert.equal(Daily.dailyWindow([item('x', [])], {year: 2026, month: 12}, '2026-12-08').calibration, null);
-  assert.equal(Daily.validDailyRange('2026-10-01', '2026-12-07', '2026-12-08').from, '2026-10-01');
-  assert.throws(() => Daily.validDailyRange('2026-12-01', '2026-12-09', '2026-12-08'), /futuros/);
-  assert.throws(() => Daily.validDailyRange('2026-02-30', '2026-03-01', '2026-12-08'), /inválidas/);
-  assert.throws(() => Daily.validDailyRange('2026-01-01', '2026-12-01', '2026-12-08'), /100 días/);
-  assert.throws(() => Daily.validDailyRange('2024-01-01', '2024-02-01', '2026-12-08'), /antiguo/);
+  assert.deepEqual(Daily.dailyMonths('2026-12-01')[0], {year: 2026, month: 11}, 'el día 1 aún no hay un día completo');
+  assert.deepEqual(Daily.trendWindow({year: 2026, month: 10}, '2026-12-08'), {from: '2026-08-01', to: '2026-10-31'});
+  assert.deepEqual(Daily.trendWindow({year: 2026, month: 12}, '2026-12-08'), {from: '2026-10-01', to: '2026-12-07'}, 'mes en curso: hasta ayer');
+  assert.deepEqual(Daily.trendWindow({year: 2026, month: 2}, '2026-12-08'), {from: '2025-12-01', to: '2026-02-28'});
+  assert.deepEqual(Daily.parseMonthKey('2026-11', '2026-12-08'), {year: 2026, month: 11});
+  assert.throws(() => Daily.parseMonthKey('2027-01', '2026-12-08'), /aún no/);
+  assert.throws(() => Daily.parseMonthKey('2024-01', '2026-12-08'), /antiguo/);
+  assert.throws(() => Daily.parseMonthKey('2026-13', '2026-12-08'), /inválido/);
+  const merged = Daily.mergeSeries([[['2026-10-01', 5], ['2026-10-02', 7]], [['2026-10-02', 50]]]);
+  assert.deepEqual(merged, [{date: '2026-10-01', values: [5, null]}, {date: '2026-10-02', values: [7, 50]}]);
 });
 
 test('por días: reparte el total de Google Ads según la forma de Trends', () => {
@@ -282,30 +283,81 @@ test('lista de 1.000 palabras: una sola consulta, caché de 30 días y pocas ope
   assert.equal((await admin.send('/api/volume', {keywords: Array.from({length: 6}, (_, i) => 'p ' + i), mode: 'comparar'})).status, 400);
 });
 
-test('por días: el servidor consulta Google Trends una vez y guarda los días cerrados un año', async () => {
+test('por días: cada producto y mes se consulta solo y se guarda; lo ya buscado sale gratis', async () => {
   const {admin, calls, env, client} = await withAdmin();
-  assert.equal((await client().send('/api/daily', {keywords: ['ps5'], from: '2026-10-01', to: '2026-10-31'})).status, 401);
-  const today = Daily.todayRD(), past = new Date(Date.parse(today) - 60 * 86400000).toISOString().slice(0, 10);
-  const from = past.slice(0, 8) + '01';
-  let r = await admin.send('/api/daily', {keywords: ['PS5', 'xbox'], from, to: past});
+  const months = Daily.dailyMonths(), m = Daily.ymKeyOf(months[3]), w = Daily.trendWindow(months[3]);
+  assert.equal((await client().send('/api/daily', {keywords: ['ps5'], months: [m]})).status, 401);
+  let p = (await admin.send('/api/daily/preview', {keywords: ['ps5', 'impresora epson'], months: [m]})).data;
+  assert.deepEqual(p, {keywords: ['ps5', 'impresora epson'], trendsNew: 2, adsNew: 2, estimatedCost: 0.112});
+  assert.equal(calls.length, 0, 'el aviso de costo no consulta nada');
+  let r = await admin.send('/api/daily', {keywords: ['PS5', 'impresora epson'], months: [m]});
   assert.equal(r.status, 200);
-  assert.equal(calls.length, 1);
-  assert.ok(calls[0].url.endsWith('/keywords_data/google_trends/explore/live'));
-  assert.deepEqual(calls[0].body, [{location_code: 2214, keywords: ['ps5', 'xbox'], date_from: from, date_to: past, type: 'web', item_types: ['google_trends_graph']}]);
-  assert.equal(r.data.days[0].date, from);
-  assert.equal(r.data.cost, 0.009);
-  assert.equal(r.data.spentToday, 0.009);
-  r = await admin.send('/api/daily', {keywords: ['ps5', 'xbox'], from, to: past});
-  assert.equal(calls.length, 1, 'repetida: sale de la caché');
-  assert.equal(r.data.cached, true);
-  const ttl = async kw => ((await env.DB.prepare("SELECT expires_at FROM demand_cache WHERE kind = 'day' AND keyword LIKE ?").bind('%' + kw).first()).expires_at - Date.now()) / 86400000;
-  assert.ok((await ttl('ps5|xbox')) > 364, 'días cerrados: un año');
-  const yesterday = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
-  await admin.send('/api/daily', {keywords: ['monitor'], from: new Date(Date.parse(today) - 20 * 86400000).toISOString().slice(0, 10), to: yesterday});
-  assert.ok((await ttl('monitor')) <= 1, 'días recientes: se refrescan cada día');
-  assert.equal((await admin.send('/api/daily', {keywords: Array.from({length: 6}, (_, i) => 'p ' + i), from, to: past})).status, 400);
-  assert.equal((await admin.send('/api/daily', {keywords: ['ps5'], from: today, to: '2999-01-01'})).status, 400);
-  assert.equal((await admin.send('/api/daily', {keywords: ['ps5'], from: 'ayer', to: past})).status, 400);
+  const trends = calls.filter(c => c.url.includes('/google_trends/explore/live'));
+  assert.equal(trends.length, 2, 'una consulta por producto');
+  assert.deepEqual(trends[0].body, [{location_code: 2214, keywords: ['ps5'], date_from: w.from, date_to: w.to, type: 'web', item_types: ['google_trends_graph']}]);
+  assert.equal(calls.filter(c => c.url.includes('/search_volume/')).length, 1, 'el total mensual en una sola consulta');
+  assert.equal(r.data.items[0].searchVolume, 3600);
+  assert.equal(r.data.windows[m].series.ps5[0][0], w.from);
+  assert.equal(r.data.cost, 0.108);
+  assert.ok(Math.abs(r.data.spentToday - 0.108) < 1e-9);
+  // Otra combinación con ps5: solo se paga el producto nuevo.
+  p = (await admin.send('/api/daily/preview', {keywords: ['ps5', 'l3350'], months: [m]})).data;
+  assert.equal(p.trendsNew, 1);
+  const before = calls.length;
+  r = await admin.send('/api/daily', {keywords: ['ps5', 'l3350'], months: [m]});
+  assert.equal(calls.length - before, 2, 'Trends de l3350 + su total mensual');
+  r = await admin.send('/api/daily', {keywords: ['l3350', 'ps5'], months: [m], kind: 'pronostico', label: m});
+  assert.equal(r.data.fromCache, true);
+  assert.equal(r.data.cost, 0);
+  const ttl = async kw => ((await env.DB.prepare("SELECT expires_at FROM demand_cache WHERE kind = 'trend' AND keyword LIKE ?").bind(kw + '|%').first()).expires_at - Date.now()) / 86400000;
+  assert.ok((await ttl('ps5')) > 364, 'meses cerrados: un año');
+  await admin.send('/api/daily', {keywords: ['monitor'], months: [Daily.ymKeyOf(months[0])]});
+  assert.ok((await ttl('monitor')) <= 1, 'mes en curso: se refresca cada día');
+  const hist = (await admin.send('/api/daily/history?kind=dias')).data.items;
+  assert.equal(hist[0].keywords[0], 'monitor');
+  assert.equal((await admin.send('/api/daily/history?kind=pronostico')).data.items.length, 1);
+  assert.equal((await admin.send('/api/daily', {keywords: Array.from({length: 6}, (_, i) => 'p ' + i), months: [m]})).status, 400);
+  assert.equal((await admin.send('/api/daily', {keywords: ['ps5'], months: ['2999-01']})).status, 400);
+  assert.equal((await admin.send('/api/daily', {keywords: ['ps5'], months: []})).status, 400);
+  assert.equal((await admin.send('/api/daily', {keywords: ['ps5'], months: [m, m, m, m]})).status, 400);
+});
+
+test('pronóstico: fechas de RD, patrón aprendido, picos excluidos y prueba de acierto', () => {
+  assert.deepEqual(F.easter(2026), {month: 4, day: 5});
+  assert.deepEqual(F.easter(2027), {month: 3, day: 28});
+  const nov = F.rdEvents(2026, 11).map(e => e.day + ' ' + e.name);
+  assert.ok(nov.includes('27 Black Friday') && nov.includes('30 Cyber Monday'));
+  assert.ok(F.rdEvents(2026, 5).some(e => e.day === 31 && e.name === 'Día de las Madres'));
+  assert.ok(F.rdEvents(2026, 7).some(e => e.day === 26 && e.name === 'Día de los Padres'));
+  assert.equal(F.rdEvents(2026, 12).filter(e => e.name === 'Doble sueldo').length, 6);
+  assert.ok(F.rdEvents(2027, 1).some(e => e.day === 6 && e.name === 'Día de Reyes'));
+  // Historia sintética: sábados +40 %, quincena +20 %, y un pico único el 18 de noviembre.
+  const series = [];
+  for (let t = Date.parse('2026-06-01T00:00:00Z'); t <= Date.parse('2026-11-30T00:00:00Z'); t += 86400000) {
+    const d = new Date(t), day = d.getUTCDate(), last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+    let v = 50 * (d.getUTCDay() === 6 ? 1.4 : 1) * (Daily.isQuincena(day, last) ? 1.2 : 1) * (1 + ((day * 7) % 5) / 100);
+    if (d.toISOString().startsWith('2026-11-18')) v = 300;
+    series.push([d.toISOString().slice(0, 10), Math.round(v)]);
+  }
+  const item = {keyword: 'ps5', searchVolume: 3600, competition: null, cpc: null, monthly: [{year: 2025, month: 12, volume: 4400}]};
+  const fc = F.forecastMonth(series, item, {year: 2026, month: 12});
+  assert.ok(fc.model.weekday[6] > 1.25, 'aprende que el sábado es fuerte');
+  assert.ok(fc.model.quincena > 1.1 && fc.model.quincena < 1.3, 'aprende el efecto quincena');
+  assert.deepEqual(fc.model.spikes.map(s => s.date), ['2026-11-18'], 'el pico único se excluye');
+  assert.equal(fc.total, 4400, 'total: mismo mes del año pasado');
+  assert.equal(fc.basis, 'mismo mes del año pasado');
+  assert.equal(fc.days.length, 31);
+  const sum = fc.days.reduce((s, d) => s + d.expected, 0);
+  assert.ok(Math.abs(sum - 4400) <= 31);
+  const sat = fc.days.find(d => d.day === 12), tue = fc.days.find(d => d.day === 8); // sábado 12 / martes 8 de diciembre de 2026
+  assert.ok(sat.score > tue.score);
+  assert.ok(['muy_fuerte', 'fuerte'].includes(sat.level));
+  assert.ok(fc.days.find(d => d.day === 15).reasons.some(r => r.startsWith('Doble sueldo')));
+  assert.ok(fc.backtest && fc.backtest.hits > fc.backtest.randomHits, 'la prueba de acierto supera al azar');
+  assert.ok(['alta', 'media'].includes(fc.confidence));
+  assert.deepEqual(F.forecastHistoryMonths({year: 2027, month: 1}, '2026-12-08').map(Daily.ymKeyOf), ['2026-11', '2026-08', '2026-01']);
+  assert.equal(F.forecastMonths('2026-12-08').length, 4);
+  assert.equal(F.forecastMonth([], item, {year: 2026, month: 12}).noData, true);
 });
 
 test('usuarios: el admin crea empleados con contraseña temporal; el empleado no gestiona usuarios', async () => {

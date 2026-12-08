@@ -10,7 +10,9 @@ Radar de demanda de KODEX: cuántas veces se busca cada producto en Google desde
 - **Un producto:** búsquedas al mes, 12 meses de historial, tendencia, mejor mes, CPC y variantes.
 - **Comparar:** hasta 5 productos en la misma gráfica (búsquedas o índice 100) y mapa de temporada.
 - **Lista:** hasta 1,000 palabras en una sola consulta a DataForSEO, con matriz de oportunidad, mapa de calor por mes, tabla ordenable y exportación CSV.
-- **Por días:** eliges un mes y ves cada día (Google Trends × total mensual de Google Ads, estimado), con día pico, mejor día de la semana y efecto quincena.
+- **Demanda por días** (menú propio): hasta 5 productos y un mes; búsquedas estimadas por día, calendario de calor, mes anterior, día de la semana, quincena, acumulado, tabla con CSV e historial.
+- **Calendario de pronóstico** (menú propio): qué días de un mes próximo serán fuertes, aprendido del día de la semana, la quincena y las fechas comerciales de RD; con nivel de confianza y prueba de acierto.
+- **Caché por producto y mes** en Google Trends: lo ya buscado sale gratis en cualquier combinación.
 - **Caché de 30 días:** una palabra ya consultada sale gratis durante 30 días.
 - **Límite diario de gasto** (`DAILY_BUDGET_USD`, 1 USD por defecto) e historial compartido del equipo.
 - **Usuarios:** el administrador crea cuentas para empleados; contraseñas con PBKDF2 y sesiones en cookie HttpOnly.

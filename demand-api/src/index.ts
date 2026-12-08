@@ -1,8 +1,8 @@
 // KODEX Radar en Cloudflare: sirve la página, gestiona el login y consulta DataForSEO de forma segura.
-import {DAILY_MAX_KEYWORDS, parseTrends, todayRD, validDailyRange} from '../../lib/daily';
+import {ADS_COST_USD, DAILY_MAX_KEYWORDS, TRENDS_COST_USD, parseMonthKey, parseTrends, seriesOf, todayRD, trendWindow, ymKeyOf, type WordSeries} from '../../lib/daily';
 import {DO_LOCATION_CODE, MAX_COMPARE, MAX_KEYWORDS, normalizeKeyword, parseDataForSeo, prepareKeywords, type DemandItem, type SearchMode} from '../../lib/demand';
 import {clearFailures, createSession, hashPassword, recordFailure, sessionCookie, sessionUser, tooManyAttempts, sameSecret, validateName, validatePassword, validateUsername, verifyPassword} from './auth';
-import {addSpend, cacheGet, cacheGetMany, cachePut, ensureSchema, getSearch, listSearches, publicUser, saveSearch, spentToday, type UserRow} from './db';
+import {addSpend, cacheGet, cacheGetMany, cachePut, ensureSchema, getSearch, listDailySearches, listSearches, publicUser, saveDailySearch, saveSearch, spentToday, type DailyKind, type UserRow} from './db';
 
 export interface Env {
   DB: D1Database;
@@ -45,10 +45,9 @@ async function ensureBudget(env: Env) {
   if ((await spentToday(env.DB)) >= budget) throw new HttpError(429, `Se alcanzó el límite de gasto diario (${budget} USD). Vuelve a intentarlo mañana o sube el límite en Cloudflare.`);
 }
 
-// Llama a un endpoint «live» de DataForSEO, anota el gasto y devuelve la respuesta ya leída.
-async function callDataForSeo<T extends {cost: number}>(env: Env, path: string, task: Record<string, unknown>, parse: (json: unknown) => T): Promise<T> {
+// Petición HTTP a un endpoint «live» de DataForSEO (sin tocar la base de datos).
+async function requestDataForSeo(env: Env, path: string, task: Record<string, unknown>): Promise<unknown> {
   if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new HttpError(500, 'Faltan las credenciales de DataForSEO en Cloudflare (DATAFORSEO_LOGIN y DATAFORSEO_PASSWORD).');
-  await ensureBudget(env);
   let res: Response;
   try {
     res = await fetch(`${API}/${path}/live`, {
@@ -63,8 +62,15 @@ async function callDataForSeo<T extends {cost: number}>(env: Env, path: string, 
   if (res.status === 401) throw new HttpError(502, 'DataForSEO rechazó las credenciales. Revisa DATAFORSEO_LOGIN y DATAFORSEO_PASSWORD en Cloudflare.');
   if (res.status === 402) throw new HttpError(502, 'Saldo insuficiente en DataForSEO. Recarga la cuenta.');
   if (!res.ok) throw new HttpError(502, `DataForSEO respondió con error HTTP ${res.status}.`);
+  return res.json();
+}
+
+// Consulta con control del límite diario y registro del gasto.
+async function callDataForSeo<T extends {cost: number}>(env: Env, path: string, task: Record<string, unknown>, parse: (json: unknown) => T): Promise<T> {
+  await ensureBudget(env);
+  const json = await requestDataForSeo(env, path, task);
   try {
-    const parsed = parse(await res.json());
+    const parsed = parse(json);
     await addSpend(env.DB, parsed.cost);
     return parsed;
   } catch (e) {
@@ -110,22 +116,68 @@ async function related(env: Env, body: Record<string, unknown>) {
   return {keyword, items, cached: false};
 }
 
-// Vista por días: índice diario de Google Trends (0–100) para 1 a 5 palabras en un rango de fechas.
-// Los días ya cerrados no cambian: se guardan un año. Si el rango llega a los últimos días, solo 1 día.
-async function daily(env: Env, body: Record<string, unknown>) {
+// Volumen mensual de Google Ads para varias palabras: de la caché o en UNA consulta para las que falten.
+async function adsItems(env: Env, keywords: string[]): Promise<{items: DemandItem[]; cost: number}> {
+  const cached = await cacheGetMany<DemandItem>(env.DB, 'vol', keywords);
+  const missing = keywords.filter(k => !cached.has(k));
+  let cost = 0;
+  const fresh = new Map<string, DemandItem>();
+  if (missing.length) {
+    const parsed = await callDataForSeo(env, 'google_ads/search_volume', {keywords: missing}, parseDataForSeo);
+    cost = parsed.cost;
+    for (const it of parsed.items) fresh.set(it.keyword, it);
+    await cachePut(env.DB, 'vol', missing.map(k => [k, fresh.get(k) ?? emptyItem(k)]));
+  }
+  return {items: keywords.map(k => cached.get(k) ?? fresh.get(k) ?? emptyItem(k)), cost};
+}
+
+// «Demanda por días» y «Calendario de pronóstico»: series diarias de Google Trends por palabra y mes.
+// Cada palabra se consulta SOLA (mejor precisión) y se guarda por separado: lo ya buscado sale gratis
+// en cualquier combinación. Ventanas cerradas: 1 año en caché; con días recientes: 1 día.
+async function daily(env: Env, user: UserRow, body: Record<string, unknown>, preview: boolean) {
   const {keywords} = prepareKeywords(body.keywords, DAILY_MAX_KEYWORDS);
   if (!keywords.length) throw new HttpError(400, 'Escribe al menos un producto.');
   const today = todayRD();
-  const {from, to} = validDailyRange(body.from, body.to, today);
-  const key = `${from}|${to}|${keywords.join('|')}`;
-  const hit = await cacheGet<DayPointList>(env.DB, 'day', key);
-  if (hit) return {keywords, from, to, days: hit, cost: 0, cached: true};
-  const parsed = await callDataForSeo(env, 'google_trends/explore', {keywords, date_from: from, date_to: to, type: 'web', item_types: ['google_trends_graph']}, j => parseTrends(j, keywords));
-  const recent = Date.parse(today) - Date.parse(to) < 4 * 86400000;
-  await cachePut(env.DB, 'day', [[key, parsed.days]], (recent ? 1 : 365) * 86400000);
-  return {keywords, from, to, days: parsed.days, cost: parsed.cost, cached: false};
+  const rawMonths = Array.isArray(body.months) ? body.months : [];
+  if (!rawMonths.length || rawMonths.length > 3) throw new HttpError(400, 'Elige de 1 a 3 meses.');
+  const months = [...new Set(rawMonths.map(m => ymKeyOf(parseMonthKey(m, today))))];
+  const wins = months.map(m => ({key: m, ...trendWindow(parseMonthKey(m, today), today)}));
+  const pairs = wins.flatMap(w => keywords.map(k => ({w, k, id: `${k}|${w.from}|${w.to}`})));
+  const cached = await cacheGetMany<WordSeries>(env.DB, 'trend', pairs.map(p => p.id));
+  const missing = pairs.filter(p => !cached.has(p.id));
+  const adsCached = await cacheGetMany<DemandItem>(env.DB, 'vol', keywords);
+  const adsMissing = keywords.filter(k => !adsCached.has(k));
+  if (preview) return {keywords, trendsNew: missing.length, adsNew: adsMissing.length, estimatedCost: Math.round((missing.length * TRENDS_COST_USD + (adsMissing.length ? ADS_COST_USD : 0)) * 1000) / 1000};
+
+  const ads = await adsItems(env, keywords);
+  let cost = ads.cost;
+  const fresh = new Map<string, WordSeries>();
+  if (missing.length) {
+    await ensureBudget(env);
+    const results = await Promise.allSettled(missing.map(p => requestDataForSeo(env, 'google_trends/explore', {keywords: [p.k], date_from: p.w.from, date_to: p.w.to, type: 'web', item_types: ['google_trends_graph']})
+      .then(json => parseTrends(json, [p.k]))));
+    const failures: Error[] = [];
+    results.forEach((r, i) => {
+      if (r.status === 'fulfilled') {
+        cost += r.value.cost;
+        fresh.set(missing[i].id, seriesOf(r.value.days));
+      } else {
+        cost += Number((r.reason as {cost?: number}).cost) || 0;
+        failures.push(r.reason as Error);
+      }
+    });
+    await addSpend(env.DB, cost - ads.cost);
+    const recent = (to: string) => Date.parse(today) - Date.parse(to) < 4 * 86400000;
+    const entries = [...fresh.entries()].map(([id, v]) => ({id, v, recent: recent(missing.find(p => p.id === id)!.w.to)}));
+    await cachePut(env.DB, 'trend', entries.filter(e => !e.recent).map(e => [e.id, e.v]), 365 * 86400000);
+    await cachePut(env.DB, 'trend', entries.filter(e => e.recent).map(e => [e.id, e.v]), 86400000);
+    if (failures.length) throw failures[0] instanceof HttpError ? failures[0] : new HttpError(502, failures[0].message);
+  }
+  const kind: DailyKind = body.kind === 'pronostico' ? 'pronostico' : 'dias';
+  await saveDailySearch(env.DB, user.id, kind, keywords, typeof body.label === 'string' && /^\d{4}-\d{2}$/.test(body.label) ? body.label : months[0]);
+  const windows = Object.fromEntries(wins.map(w => [w.key, {from: w.from, to: w.to, series: Object.fromEntries(keywords.map(k => [k, cached.get(`${k}|${w.from}|${w.to}`) ?? fresh.get(`${k}|${w.from}|${w.to}`) ?? []]))}]));
+  return {keywords, items: ads.items, windows, cost: Math.round(cost * 10000) / 10000, fromCache: !missing.length && !adsMissing.length};
 }
-type DayPointList = ReturnType<typeof parseTrends>['days'];
 
 // ---------- Usuarios ----------
 const countUsers = async (db: D1Database) => (await db.prepare('SELECT COUNT(*) AS n FROM users').first<{n: number}>())?.n ?? 0;
@@ -232,7 +284,9 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
 
   if (pathname === '/api/volume' && method === 'POST') return json({...(await volume(env, user, await readBody(request))), spentToday: await spentToday(env.DB), budget: budgetOf(env)});
   if (pathname === '/api/related' && method === 'POST') return json({...(await related(env, await readBody(request))), spentToday: await spentToday(env.DB), budget: budgetOf(env)});
-  if (pathname === '/api/daily' && method === 'POST') return json({...(await daily(env, await readBody(request))), spentToday: await spentToday(env.DB), budget: budgetOf(env)});
+  if (pathname === '/api/daily' && method === 'POST') return json({...(await daily(env, user, await readBody(request), false)), spentToday: await spentToday(env.DB), budget: budgetOf(env)});
+  if (pathname === '/api/daily/preview' && method === 'POST') return json(await daily(env, user, await readBody(request), true));
+  if (pathname === '/api/daily/history' && method === 'GET') return json(await listDailySearches(env.DB, url.searchParams.get('kind') === 'pronostico' ? 'pronostico' : 'dias'));
   if (pathname === '/api/history' && method === 'GET') return json(await listSearches(env.DB, Math.max(0, Number(url.searchParams.get('offset')) || 0)));
   if (pathname === '/api/history/item' && method === 'GET') {
     const found = await getSearch(env.DB, Number(url.searchParams.get('id')) || 0);

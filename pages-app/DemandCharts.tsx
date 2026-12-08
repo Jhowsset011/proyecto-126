@@ -6,7 +6,8 @@ import {MONTHS, monthLabel, summarize, type DemandItem} from '../lib/demand';
 import {intentFor} from '../lib/intent';
 
 export const COLORS = ['#6be2bc', '#85baff', '#e8bf79', '#ae9bfa', '#f2949b'];
-export const fmt = (n: number | null | undefined, digits = 0) => (n === null || n === undefined ? '—' : new Intl.NumberFormat('es-DO', {maximumFractionDigits: digits, minimumFractionDigits: digits}).format(n));
+// «|| 0» evita mostrar «-0» cuando un valor negativo pequeño se redondea a cero.
+export const fmt = (n: number | null | undefined, digits = 0) => (n === null || n === undefined ? '—' : new Intl.NumberFormat('es-DO', {maximumFractionDigits: digits, minimumFractionDigits: digits}).format(Number(n.toFixed(digits)) || 0));
 export const axis = {stroke: '#8b9aab', tick: {fontSize: 12}, tickLine: false, axisLine: false} as const;
 export const tooltip = {contentStyle: {background: '#17212d', border: '1px solid #344c5d', borderRadius: 8}, labelStyle: {color: '#e9eff5'}, itemStyle: {color: '#e9eff5'}, cursor: {fill: 'rgba(133,186,255,.08)'}} as const;
 

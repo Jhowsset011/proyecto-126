@@ -2,9 +2,7 @@
 // Google Ads da el TOTAL del mes. Las búsquedas por día se estiman repartiendo ese total.
 import {MAX_COMPARE, dataForSeoTask, type DemandItem} from './demand';
 
-export const MAX_DAILY_SPAN_DAYS = 100; // hasta ~3 meses, Google Trends devuelve un dato por día
-export const DAILY_MAX_AGE_DAYS = 500; // meses seleccionables: los del historial de Google Ads y el actual
-export const DAILY_MAX_KEYWORDS = MAX_COMPARE; // Google Trends compara hasta 5 palabras por consulta
+export const DAILY_MAX_KEYWORDS = MAX_COMPARE; // hasta 5 productos por búsqueda (cada uno se consulta y guarda por separado)
 
 export type DayPoint = {date: string; values: (number | null)[]};
 export type YearMonth = {year: number; month: number};
@@ -19,22 +17,6 @@ const fromIndex = (i: number): YearMonth => ({year: Math.floor(i / 12), month: (
 
 // Fecha de hoy en República Dominicana (UTC-4, sin horario de verano).
 export const todayRD = (now = Date.now()) => new Date(now - 4 * 3600000).toISOString().slice(0, 10);
-
-// Valida el rango pedido al servidor: fechas reales, sin futuro y con datos diarios.
-export function validDailyRange(from: unknown, to: unknown, today = todayRD()): {from: string; to: string} {
-  const re = /^\d{4}-\d{2}-\d{2}$/;
-  if (typeof from !== 'string' || typeof to !== 'string' || !re.test(from) || !re.test(to) || isoOf(from) !== from || isoOf(to) !== to) throw new Error('Fechas inválidas.');
-  const f = parseIso(from), t = parseIso(to), now = parseIso(today);
-  if (f > t) throw new Error('La fecha inicial debe ser anterior a la final.');
-  if (t > now) throw new Error('No hay datos de días futuros.');
-  if ((t - f) / DAY_MS + 1 > MAX_DAILY_SPAN_DAYS) throw new Error(`El rango no puede pasar de ${MAX_DAILY_SPAN_DAYS} días.`);
-  if ((now - f) / DAY_MS > DAILY_MAX_AGE_DAYS) throw new Error('Ese mes es demasiado antiguo para la vista por días.');
-  return {from, to};
-}
-const isoOf = (s: string) => {
-  const t = parseIso(s);
-  return Number.isNaN(t) ? '' : new Date(t).toISOString().slice(0, 10);
-};
 
 // Lee la respuesta de Google Trends Explore. Cada punto trae el índice de cada palabra en el orden pedido.
 export function parseTrends(json: unknown, keywords: string[]): {days: DayPoint[]; cost: number} {
@@ -57,35 +39,51 @@ export function parseTrends(json: unknown, keywords: string[]): {days: DayPoint[
 }
 
 const volumeIn = (item: DemandItem, p: YearMonth) => item.monthly.find(m => m.year === p.year && m.month === p.month)?.volume ?? null;
+export const ymKeyOf = (p: YearMonth) => `${p.year}-${pad(p.month)}`;
+export const addMonths = (p: YearMonth, n: number) => fromIndex(ymIndex(p) + n);
+export const sameYm = (a: YearMonth, b: YearMonth) => ymIndex(a) === ymIndex(b);
+const yesterdayOf = (today: string) => new Date(parseIso(today) - DAY_MS).toISOString().slice(0, 10);
+export const currentYm = (today = todayRD()): YearMonth => ({year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7))});
 
-// Meses que se pueden elegir: desde el más antiguo del historial de Google Ads hasta el mes actual
-// (el mes actual solo a partir del día 2, cuando ya hay al menos un día completo).
-export function dailyMonths(items: DemandItem[], today = todayRD()): YearMonth[] {
-  const [ty, tm, td] = today.split('-').map(Number);
-  const last = ymIndex({year: ty, month: tm}) - (td < 2 ? 1 : 0);
-  const known = items.flatMap(i => i.monthly.map(ymIndex));
-  const first = Math.max(known.length ? Math.min(...known) : last - 11, last - 15); // ~16 meses, dentro de DAILY_MAX_AGE_DAYS
-  const out: YearMonth[] = [];
-  for (let i = last; i >= first; i--) out.push(fromIndex(i));
-  return out;
+// Coste aproximado por consulta (para avisar antes de consultar; el real lo informa DataForSEO).
+export const TRENDS_COST_USD = 0.011;
+export const ADS_COST_USD = 0.09;
+
+// Meses con datos diarios que se pueden elegir: ~16 meses hasta el actual (el actual desde el día 2).
+export function dailyMonths(today = todayRD()): YearMonth[] {
+  const last = ymIndex(currentYm(today)) - (Number(today.slice(8, 10)) < 2 ? 1 : 0);
+  return Array.from({length: 16}, (_, i) => fromIndex(last - i));
 }
 
-// Rango a consultar para un mes: el propio mes y, si Google Ads aún no publicó su total, también
-// el último mes que sí lo tiene (máximo 2 meses antes), para calibrar la escala.
-export function dailyWindow(items: DemandItem[], month: YearMonth, today = todayRD()): {from: string; to: string; calibration: YearMonth | null} {
-  const m = ymIndex(month);
-  let calibration: YearMonth | null = null;
-  for (let i = m; i >= m - 2; i--) {
-    const p = fromIndex(i);
-    if (items.some(it => (volumeIn(it, p) ?? 0) > 0)) {
-      calibration = p;
-      break;
-    }
-  }
-  const start = calibration ?? month;
-  const yesterday = new Date(parseIso(today) - DAY_MS).toISOString().slice(0, 10);
+// Ventana que se pide a Google Trends para un mes: ese mes y los dos anteriores (~92 días, un dato por día).
+// Así el mes anterior sirve para comparar y, si Google Ads aún no publica el total, para calibrar la escala.
+export function trendWindow(month: YearMonth, today = todayRD()): {from: string; to: string} {
+  const start = addMonths(month, -2), y = yesterdayOf(today);
   const end = isoDate(month.year, month.month, daysInMonth(month.year, month.month));
-  return {from: isoDate(start.year, start.month, 1), to: end < yesterday ? end : yesterday, calibration};
+  return {from: isoDate(start.year, start.month, 1), to: end < y ? end : y};
+}
+
+// Valida un mes «AAAA-MM» pedido al servidor.
+export function parseMonthKey(raw: unknown, today = todayRD()): YearMonth {
+  const m = typeof raw === 'string' ? /^(\d{4})-(\d{2})$/.exec(raw) : null;
+  if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) throw new Error('Mes inválido.');
+  const p = {year: Number(m[1]), month: Number(m[2])};
+  if (!dailyMonths(today).some(x => sameYm(x, p))) throw new Error(ymIndex(p) >= ymIndex(currentYm(today)) ? 'Ese mes aún no tiene días completos.' : 'Ese mes es demasiado antiguo para la vista por días.');
+  return p;
+}
+
+// Serie diaria de UNA palabra: [fecha, índice 0–100 o null].
+export type WordSeries = [string, number | null][];
+export const seriesOf = (days: DayPoint[]): WordSeries => days.map(d => [d.date, d.values[0] ?? null]);
+
+// Junta series de varias palabras (cada una en su propia escala) en puntos por fecha.
+export function mergeSeries(list: (WordSeries | undefined)[]): DayPoint[] {
+  const by = new Map<string, (number | null)[]>();
+  list.forEach((s, i) => (s ?? []).forEach(([d, v]) => {
+    if (!by.has(d)) by.set(d, list.map(() => null));
+    by.get(d)![i] = v;
+  }));
+  return [...by.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([date, values]) => ({date, values}));
 }
 
 export type DailyRow = {date: string; day: number; weekday: number; index: (number | null)[]; estimate: (number | null)[]};

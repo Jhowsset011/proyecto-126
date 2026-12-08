@@ -1,6 +1,6 @@
 // Informe de una lista de palabras clave (hasta 1.000 en una sola consulta a DataForSEO).
 import {useMemo, useState} from 'react';
-import {AlertCircle, ArrowDown, ArrowUp, Download, GitCompare, ListChecks, Search, Sparkles, TrendingUp, Trophy} from 'lucide-react';
+import {AlertCircle, ArrowDown, ArrowUp, Download, GitCompare, ListChecks, Search, Sparkles, TrendingUp, Trophy, CalendarRange} from 'lucide-react';
 import {CACHE_DAYS, listStats, monthLabel, summarize, type DemandItem, type DemandSummary, type Rejected} from '../lib/demand';
 import {Spark, HBars, IntentChart, OpportunityMatrix, SeasonHeatmap, fmt} from './DemandCharts';
 
@@ -15,7 +15,7 @@ const LEVEL_TONE: Record<DemandSummary['level'], string> = {alta: 'mint', media:
 const LEVEL_COLOR: Record<DemandSummary['level'], string> = {alta: '#6be2bc', media: '#e8bf79', baja: '#85baff', sin_datos: '#4b5b6c'};
 const usd = (n: number | null) => (n === null ? '—' : n === 0 ? '0 USD' : fmt(n, n < 0.1 ? 3 : 2) + ' USD');
 
-function download(text: string, file: string) {
+export function download(text: string, file: string) {
   const url = URL.createObjectURL(new Blob(['﻿' + text], {type: 'text/csv;charset=utf-8'})), a = document.createElement('a');
   a.href = url;
   a.download = file;
@@ -25,7 +25,7 @@ function download(text: string, file: string) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 // Celda CSV segura: evita que Excel ejecute fórmulas (=, +, -, @).
-const csvCell = (v: unknown) => {
+export const csvCell = (v: unknown) => {
   const t = String(v ?? '');
   return '"' + (/^[=+\-@\t\r]/.test(t) ? "'" + t : t).replaceAll('"', '""') + '"';
 };
@@ -47,7 +47,7 @@ function Trend({s}: {s: DemandSummary}) {
   return <span className={'trend ' + s.trend}>{s.trendPct > 0 ? '+' : ''}{fmt(s.trendPct)}%</span>;
 }
 
-export function ListReport({items, meta, demo, onAnalyze, onCompare}: {items: Item[]; meta: ListMeta; demo?: boolean; onAnalyze: (it: Item) => void; onCompare: (k: string) => void}) {
+export function ListReport({items, meta, demo, onAnalyze, onCompare, onDays}: {items: Item[]; meta: ListMeta; demo?: boolean; onAnalyze: (it: Item) => void; onCompare: (k: string) => void; onDays?: (k: string) => void}) {
   const rows = useMemo<Row[]>(() => items.map(item => ({item, s: summarize(item)})), [items]);
   const stats = useMemo(() => listStats(items), [items]);
   const [filter, setFilter] = useState(''), [level, setLevel] = useState<'todas' | DemandSummary['level']>('todas');
@@ -118,7 +118,7 @@ export function ListReport({items, meta, demo, onAnalyze, onCompare}: {items: It
           <td>{s.bestMonth ? monthLabel(s.bestMonth, false) : '—'}</td>
           <td className="num">{item.cpc === null ? '—' : fmt(item.cpc, 2)}</td>
           <td><Spark item={item} /></td>
-          <td className="row-actions"><button className="btn subtle" onClick={() => onAnalyze(item)}>Ver informe</button><button className="btn subtle" onClick={() => onCompare(item.keyword)}><GitCompare size={14} />Comparar</button></td>
+          <td className="row-actions"><button className="btn subtle" onClick={() => onAnalyze(item)}>Ver informe</button><button className="btn subtle" onClick={() => onCompare(item.keyword)}><GitCompare size={14} />Comparar</button>{onDays && <button className="btn subtle" onClick={() => onDays(item.keyword)}><CalendarRange size={14} />Por días</button>}</td>
         </tr>)}
       </tbody></table></div> : <div className="empty"><h3>Ninguna palabra coincide</h3><p>Cambia el filtro o el nivel.</p></div>}
       {pages > 1 && <div className="pagination"><span>{fmt(current * PAGE + 1)}–{fmt(Math.min(shown.length, current * PAGE + PAGE))} de {fmt(shown.length)}</span><button className="btn" disabled={!current} onClick={() => setPage(current - 1)}>Anterior</button><button className="btn" disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>Siguiente</button></div>}

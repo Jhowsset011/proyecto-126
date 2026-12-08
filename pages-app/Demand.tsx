@@ -75,6 +75,16 @@ export function DemandView() {
     }
   }
 
+  // Muestra el informe con datos que ya están en pantalla: no consulta ni cobra.
+  const showItem = (item: Item) => {
+    setMode('uno');
+    setQuery(item.keyword);
+    setRelated(null);
+    setError('');
+    setResult({items: [{...item, cached: true}], compare: false, demo: !connected});
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+
   const addCompare = (k: string) => {
     const key = normalizeKeyword(k);
     if (key.length < 2 || compare.includes(key)) return;
@@ -134,7 +144,13 @@ export function DemandView() {
       </form>}
       {mode === 'uno' && splitKeywordText(query).length > 1 && <p className="helper list-hint">Escribiste {splitKeywordText(query).length} productos: se analizarán juntos como lista, en una sola consulta.</p>}
       {mode === 'comparar' && <div className="compare-chips">{compare.length ? compare.map((k, i) => <span key={k}><i style={{background: COLORS[i]}} />{k}<button aria-label={'Quitar ' + k} onClick={() => setCompare(compare.filter(x => x !== k))}><X size={13} /></button></span>) : <small>Añade de 2 a {MAX_COMPARE} productos. Se consultan juntos en una sola petición.</small>}</div>}
-      {mode !== 'lista' ? <div className="search-examples"><span>Prueba con:</span>{(mode === 'uno' ? ['impresora epson', 'ps5', 'l3350'] : ['impresora epson', 'impresora hp', 'impresora']).map(t => <button key={t} type="button" onClick={() => (mode === 'uno' ? (setQuery(t), void analyze([t], 'uno')) : addCompare(t))}>{t}</button>)}</div>
+      {mode !== 'lista' ? <div className="search-examples"><span>{mode === 'uno' ? 'Ejemplos (se escriben en la casilla):' : 'Ejemplos (se añaden a la lista):'}</span>{(mode === 'uno' ? ['impresora epson', 'ps5', 'l3350'] : ['impresora epson', 'impresora hp', 'impresora']).map(t => <button key={t} type="button" onClick={() => {
+          // Solo escribe la sugerencia: la consulta (y el cobro) empieza al pulsar «Analizar» o «Comparar».
+          if (mode === 'uno') {
+            setQuery(t);
+            document.querySelector<HTMLInputElement>('input[aria-label="Producto, marca o modelo"]')?.focus();
+          } else addCompare(t);
+        }}>{t}</button>)}</div>
         : !listText && <div className="search-examples"><span>Ejemplo:</span><button type="button" onClick={() => setListText(['ps5', 'xbox series x', 'nintendo switch', 'impresora epson', 'impresora hp', 'laptop gamer', 'monitor msi', 'memoria ram', 'disco ssd', 'l3350'].join('\n'))}>10 productos de gaming y oficina</button></div>}
       {!connected && <div className="report-note"><Sparkles size={18} /><p><strong>Modo ejemplo.</strong> Esta versión pública no consulta DataForSEO. Se muestran los datos reales de la prueba en DataForSEO (nov 2025 – oct 2026) solo para los productos de esa prueba: ps5, impresora epson, impresora hp, l3350, laptop gamer, memoria ram…</p></div>}
       {error && <div className="notice error demand-error" role="alert"><AlertCircle size={18} /><span>{error}</span><button aria-label="Cerrar error" onClick={() => setError('')}><X size={16} /></button></div>}
@@ -166,7 +182,7 @@ export function DemandView() {
           <div><h3 className="dm-title">Intención de búsqueda</h3><IntentChart items={related.items} /></div>
           <div className="span-2"><h3 className="dm-title">Valor comercial de las variantes</h3><CpcChart items={related.items} /></div>
         </div>}
-        {related ? <VariantsTable items={related.items} onAnalyze={k => {setQuery(k); void analyze([k], 'uno');}} onCompare={k => {setCompare(c => [...new Set([single.keyword, ...c, k])].slice(0, MAX_COMPARE)); setMode('comparar');}} /> : <p className="helper padded">Muestra hasta 30 búsquedas relacionadas con su volumen. Cada consulta nueva cuesta unos centavos; las repetidas salen de la caché.</p>}
+        {related ? <VariantsTable items={related.items} onAnalyze={showItem} onCompare={k => {setCompare(c => [...new Set([single.keyword, ...c, k])].slice(0, MAX_COMPARE)); setMode('comparar');}} /> : <p className="helper padded">Muestra hasta 30 búsquedas relacionadas con su volumen. Cada consulta nueva cuesta unos centavos; las repetidas salen de la caché.</p>}
       </article>
       <Notes />
     </section>}
@@ -178,12 +194,12 @@ export function DemandView() {
         <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">RANKING</span><h2>Búsquedas al mes</h2></div></div><HBars rows={[...result.items].sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1)).map(i => ({label: i.keyword, value: i.searchVolume ?? 0, color: COLORS[result.items.indexOf(i) % COLORS.length]}))} unit="búsquedas/mes" /></article>
         <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">VALOR COMERCIAL</span><h2>Coste por clic</h2></div></div><CpcChart items={result.items} colors={result.items.map(i => i.keyword)} /></article>
       </div>
-      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">DETALLE</span><h2>Resumen por producto</h2></div></div><VariantsTable items={[...result.items].sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1))} colors={result.items.map(i => i.keyword)} onAnalyze={k => {setMode('uno'); setQuery(k); void analyze([k], 'uno');}} /></article>
+      <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">DETALLE</span><h2>Resumen por producto</h2></div></div><VariantsTable items={[...result.items].sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1))} colors={result.items.map(i => i.keyword)} onAnalyze={showItem} /></article>
       <Notes />
     </section>}
 
     {result?.list && <ListReport items={result.items} meta={result.list} demo={result.demo}
-      onAnalyze={k => {setMode('uno'); setQuery(k); void analyze([k], 'uno'); window.scrollTo({top: 0, behavior: 'smooth'});}}
+      onAnalyze={showItem}
       onCompare={k => {addCompare(k); window.scrollTo({top: 0, behavior: 'smooth'});}} />}
 
     {connected && <TeamHistory key={historyKey} onError={setError} onOpen={(items, m) => {setRelated(null); setResult({items, compare: m === 'comparar', list: m === 'lista' ? {rejected: [], duplicates: 0, cost: 0, fromCache: items.length, spentToday: null, budget: null} : undefined}); setMode(m); window.scrollTo({top: 0, behavior: 'smooth'});}} />}
@@ -191,14 +207,14 @@ export function DemandView() {
   </div>;
 }
 
-function VariantsTable({items, onAnalyze, onCompare, colors}: {items: Item[]; onAnalyze: (k: string) => void; onCompare?: (k: string) => void; colors?: string[]}) {
+function VariantsTable({items, onAnalyze, onCompare, colors}: {items: Item[]; onAnalyze: (it: Item) => void; onCompare?: (k: string) => void; colors?: string[]}) {
   if (!items.length) return <div className="empty"><h3>Sin variantes</h3><p>Google no devolvió búsquedas relacionadas para RD.</p></div>;
   const top = Math.max(1, ...items.map(i => i.searchVolume ?? 0));
   return <div className="table-wrap"><table className="demand-table"><thead><tr><th>Búsqueda</th><th>Búsquedas / mes</th><th>Tendencia</th><th>Nivel</th><th>12 meses</th><th /></tr></thead><tbody>
     {items.map(it => {
       const s = summarize(it), color = colors ? COLORS[colors.indexOf(it.keyword) % COLORS.length] : COLORS[0];
       return <tr key={it.keyword}><td><strong>{colors && <i className="dot" style={{background: color}} />}{it.keyword}</strong></td><td><div className="vcell"><span>{fmt(it.searchVolume)}</span><div className="vbar"><i style={{width: ((it.searchVolume ?? 0) / top) * 100 + '%', background: color}} /></div></div></td><td><TrendText s={s} /></td><td><span className={'badge ' + LEVEL[s.level].tone}>{LEVEL[s.level].label}</span></td><td><Spark item={it} color={color} /></td>
-        <td className="row-actions"><button className="btn subtle" onClick={() => onAnalyze(it.keyword)}>Analizar</button>{onCompare && <button className="btn subtle" onClick={() => onCompare(it.keyword)}><GitCompare size={14} />Comparar</button>}</td></tr>;
+        <td className="row-actions"><button className="btn subtle" onClick={() => onAnalyze(it)}>Ver informe</button>{onCompare && <button className="btn subtle" onClick={() => onCompare(it.keyword)}><GitCompare size={14} />Comparar</button>}</td></tr>;
     })}
   </tbody></table></div>;
 }

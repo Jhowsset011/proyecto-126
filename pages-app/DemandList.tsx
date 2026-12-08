@@ -47,7 +47,7 @@ function Trend({s}: {s: DemandSummary}) {
   return <span className={'trend ' + s.trend}>{s.trendPct > 0 ? '+' : ''}{fmt(s.trendPct)}%</span>;
 }
 
-export function ListReport({items, meta, demo, onAnalyze, onCompare}: {items: Item[]; meta: ListMeta; demo?: boolean; onAnalyze: (k: string) => void; onCompare: (k: string) => void}) {
+export function ListReport({items, meta, demo, onAnalyze, onCompare}: {items: Item[]; meta: ListMeta; demo?: boolean; onAnalyze: (it: Item) => void; onCompare: (k: string) => void}) {
   const rows = useMemo<Row[]>(() => items.map(item => ({item, s: summarize(item)})), [items]);
   const stats = useMemo(() => listStats(items), [items]);
   const [filter, setFilter] = useState(''), [level, setLevel] = useState<'todas' | DemandSummary['level']>('todas');
@@ -114,7 +114,7 @@ export function ListReport({items, meta, demo, onAnalyze, onCompare}: {items: It
           <td>{s.bestMonth ? monthLabel(s.bestMonth, false) : '—'}</td>
           <td className="num">{item.cpc === null ? '—' : fmt(item.cpc, 2)}</td>
           <td><Spark item={item} /></td>
-          <td className="row-actions"><button className="btn subtle" onClick={() => onAnalyze(item.keyword)}>Ver informe</button><button className="btn subtle" onClick={() => onCompare(item.keyword)}><GitCompare size={14} />Comparar</button></td>
+          <td className="row-actions"><button className="btn subtle" onClick={() => onAnalyze(item)}>Ver informe</button><button className="btn subtle" onClick={() => onCompare(item.keyword)}><GitCompare size={14} />Comparar</button></td>
         </tr>)}
       </tbody></table></div> : <div className="empty"><h3>Ninguna palabra coincide</h3><p>Cambia el filtro o el nivel.</p></div>}
       {pages > 1 && <div className="pagination"><span>{fmt(current * PAGE + 1)}–{fmt(Math.min(shown.length, current * PAGE + PAGE))} de {fmt(shown.length)}</span><button className="btn" disabled={!current} onClick={() => setPage(current - 1)}>Anterior</button><button className="btn" disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>Siguiente</button></div>}

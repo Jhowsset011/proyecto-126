@@ -84,7 +84,7 @@ export function HBars({rows, unit, digits = 0, color = '#6be2bc'}: {rows: HRow[]
         <XAxis type="number" hide />
         <YAxis type="category" dataKey="label" {...axis} width={170} tick={{fontSize: 13, fill: '#c9d6e1'}} />
         <Tooltip {...tooltip} formatter={v => [fmt(Number(v), digits) + ' ' + unit, '']} separator="" />
-        <Bar dataKey="value" radius={[0, 5, 5, 0]} maxBarSize={24} isAnimationActive={false}>
+        <Bar dataKey="value" radius={[0, 5, 5, 0]} maxBarSize={24} minPointSize={2} isAnimationActive={false}>
           {rows.map(r => <Cell key={r.label} fill={r.color ?? color} />)}
           <LabelList dataKey="value" position="right" formatter={(v: unknown) => fmt(Number(v), digits)} fill="#e9eff5" fontSize={13} />
         </Bar>

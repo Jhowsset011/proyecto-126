@@ -64,7 +64,9 @@ export function ListReport({items, meta, demo, onAnalyze, onCompare}: {items: It
   }, [rows, filter, level, sort]);
   const pages = Math.max(1, Math.ceil(shown.length / PAGE)), current = Math.min(page, pages - 1);
 
-  const rising = rows.filter(r => r.s.trend === 'subiendo' && (r.item.searchVolume ?? 0) >= 50).sort((a, b) => (b.s.trendPct ?? 0) - (a.s.trendPct ?? 0)).slice(0, 10);
+  // Mismo criterio en la tarjeta y en el gráfico: subiendo ≥ 15 % y al menos 50 búsquedas al mes.
+  const risingAll = rows.filter(r => r.s.trend === 'subiendo' && (r.item.searchVolume ?? 0) >= 50).sort((a, b) => (b.s.trendPct ?? 0) - (a.s.trendPct ?? 0));
+  const rising = risingAll.slice(0, 10);
   const top = [...rows].filter(r => (r.item.searchVolume ?? 0) > 0).sort((a, b) => (b.item.searchVolume ?? 0) - (a.item.searchVolume ?? 0)).slice(0, 20);
 
   const onSort = (k: SortKey) => {setSort(st => ({key: k, desc: st.key === k ? !st.desc : k !== 'keyword'})); setPage(0);};
@@ -82,7 +84,7 @@ export function ListReport({items, meta, demo, onAnalyze, onCompare}: {items: It
     <div className="demand-cards list-cards">
       <article className="metric"><div className="metric-top"><span>Con datos en Google RD</span><ListChecks size={18} /></div><strong>{fmt(stats.withData)}<small> / {fmt(stats.total)}</small></strong><p>palabras con búsquedas registradas</p></article>
       <article className="metric"><div className="metric-top"><span>Demanda alta</span><Sparkles size={18} /></div><strong>{fmt(stats.levels.alta)}</strong><p>1,000 búsquedas al mes o más</p></article>
-      <article className="metric"><div className="metric-top"><span>Subiendo</span><TrendingUp size={18} /></div><strong className="trend subiendo">{fmt(stats.trends.subiendo)}</strong><p>crecen 15 % o más en los últimos 3 meses</p></article>
+      <article className="metric"><div className="metric-top"><span>Subiendo</span><TrendingUp size={18} /></div><strong className="trend subiendo">{fmt(risingAll.length)}</strong><p>crecen 15 % o más en 3 meses (con 50+ búsquedas al mes)</p></article>
       <article className="metric"><div className="metric-top"><span>La más buscada</span><Trophy size={18} /></div><strong className="metric-word">{stats.top?.searchVolume ? stats.top.keyword : '—'}</strong><p>{stats.top?.searchVolume ? fmt(stats.top.searchVolume) + ' búsquedas al mes' : 'Sin datos'}</p></article>
     </div>
 
@@ -92,7 +94,7 @@ export function ListReport({items, meta, demo, onAnalyze, onCompare}: {items: It
         <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">NIVEL DE DEMANDA</span><h2>¿Cuántas valen la pena?</h2></div></div>
           <HBars rows={(['alta', 'media', 'baja', 'sin_datos'] as const).map(l => ({label: LEVEL_LABEL[l] + (l === 'alta' ? ' (≥ 1,000)' : l === 'media' ? ' (100–999)' : l === 'baja' ? ' (< 100)' : ''), value: stats.levels[l], color: LEVEL_COLOR[l]}))} unit="palabras" />
           <p className="dm-foot">Pulsa un nivel en el filtro de la tabla para ver solo esas palabras.</p></article>
-        <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">OPORTUNIDADES</span><h2>Las que más están subiendo</h2></div></div>
+        <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">OPORTUNIDADES</span><h2>{risingAll.length > rising.length ? `Las ${rising.length} que más suben (de ${fmt(risingAll.length)})` : 'Las que más están subiendo'}</h2></div></div>
           {rising.length ? <HBars rows={rising.map(r => ({label: r.item.keyword, value: r.s.trendPct ?? 0, color: '#6be2bc'}))} unit="% de subida" /> : <p className="helper padded">Ninguna palabra con 50 búsquedas al mes o más está subiendo un 15 % o más.</p>}
           <p className="dm-foot">Solo palabras con al menos 50 búsquedas al mes: últimos 3 meses frente a los 3 anteriores.</p></article>
       </div>

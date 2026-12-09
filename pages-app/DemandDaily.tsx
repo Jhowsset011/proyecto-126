@@ -95,7 +95,7 @@ export function DailyHistory({kind, refresh, onOpen}: {kind: 'dias' | 'pronostic
 
 // ---------- Página «Demanda por días» ----------
 
-export function DailyPage({preset}: {preset?: {keywords: string[]; n: number}}) {
+export function DailyPage({preset, onDemand}: {preset?: {keywords: string[]; n: number}; onDemand?: () => void}) {
   const months = dailyMonths();
   const [keywords, setKeywords] = useState<string[]>(preset?.keywords.slice(0, DAILY_MAX_KEYWORDS) ?? []);
   const [sel, setSel] = useState(ymKeyOf(months[1] ?? months[0]));
@@ -132,13 +132,13 @@ export function DailyPage({preset}: {preset?: {keywords: string[]; n: number}}) 
       {serverMode ? <CostLine preview={preview} count={keywords.length} /> : <p className="helper daily-cost">Esta sección consulta Google Trends desde el servidor: no está disponible en la versión de ejemplo.</p>}
       {error && <div className="notice error demand-error" role="alert"><AlertCircle size={18} /><span>{error}</span><button aria-label="Cerrar error" onClick={() => setError('')}><X size={16} /></button></div>}
     </section>
-    {data && <DailyReport key={data.month + data.resp.keywords.join('|')} resp={data.resp} month={ymParse(data.month)} />}
+    {data && <DailyReport key={data.month + data.resp.keywords.join('|')} resp={data.resp} month={ymParse(data.month)} onDemand={onDemand} />}
     {!data && <section className="panel demand-empty"><div className="empty"><div className="empty-icon"><CalendarRange size={24} /></div><h3>Elige productos y un mes</h3><p>Verás las búsquedas de cada día, el calendario del mes, la comparación con el mes anterior, qué día de la semana se busca más, el efecto de la quincena y el acumulado. Cada producto y mes se guarda: lo ya buscado sale gratis en cualquier combinación.</p></div></section>}
     {serverMode && <DailyHistory kind="dias" refresh={refresh} onOpen={(k, m) => {setKeywords(k); setSel(m); void run(k, m); window.scrollTo({top: 0, behavior: 'smooth'});}} />}
   </div>;
 }
 
-function DailyReport({resp, month}: {resp: DailyResp; month: YearMonth}) {
+function DailyReport({resp, month, onDemand}: {resp: DailyResp; month: YearMonth; onDemand?: () => void}) {
   const [view, setView] = useState<'est' | 'idx'>('est'), [focus, setFocus] = useState(0);
   const win = resp.windows[ymKeyOf(month)];
   const kw = resp.keywords, items = kw.map(k => resp.items.find(i => i.keyword === k) ?? {keyword: k, searchVolume: null, competition: null, cpc: null, monthly: []});
@@ -169,6 +169,18 @@ function DailyReport({resp, month}: {resp: DailyResp; month: YearMonth}) {
   const yAxis = <YAxis {...axis} width={46} tickFormatter={v => fmt(Number(v))} />;
   const grid = <CartesianGrid stroke="#23303e" vertical={false} />;
   const s = stats[f], cal = series.calibration[f];
+  // Qué datos hay de cada producto: nunca dejar un producto en blanco sin explicar por qué.
+  const status = kw.map((k, i) => {
+    const c = series.calibration[i], n = series.daysWithData[i], q = '«' + k + '»';
+    if (c?.proxy !== undefined) return {kind: 'proxy' as const, text: <>{q}: Google no tiene búsquedas por día en RD este mes. Se reparte su total de Google Ads (~{fmt(c.volume)} en {ymName(c.month)}) con el patrón diario de «{kw[c.proxy]}». <strong>Aproximado.</strong></>};
+    if (series.noData[i]) return {kind: 'none' as const, text: <>{q}: Google no tiene búsquedas suficientes por día en RD en {ymName(month)}{items[i].monthly.some(m => (m.volume ?? 0) > 0) ? '. Su total por mes sí está en Demanda en Google.' : ', ni total mensual en Google Ads.'}</>};
+    if (!c) return {kind: 'index' as const, text: <>{q}: Google Ads no publica su total mensual, así que no se puede pasar a búsquedas. Se ve solo en <strong>Índice Trends</strong>{n < 14 ? ` (solo ${n} día${n === 1 ? '' : 's'} con búsquedas en el mes)` : ''}.</>};
+    if (n < 14) return {kind: 'thin' as const, text: <>{q}: solo {n} día{n === 1 ? '' : 's'} con búsquedas en el mes; tómalo como referencia.</>};
+    return {kind: 'ok' as const, text: null};
+  });
+  const shown = (i: number) => status[i].kind !== 'none' && (est ? series.calibration[i] !== null : !series.noData[i]);
+  const focusShown = shown(f);
+  const focusMsg = status[f].text ?? (est ? <>«{kw[f]}» no tiene búsquedas estimadas en {ymName(month)}.</> : <>«{kw[f]}» no tiene índice diario en {ymName(month)}.</>);
 
   // Calendario de calor del producto elegido.
   const fvals = series.rows.map(r => val(series, r, f)).filter((v): v is number => v !== null);
@@ -196,38 +208,44 @@ function DailyReport({resp, month}: {resp: DailyResp; month: YearMonth}) {
       {multi && <div className="dm-toggle" role="group" aria-label="Producto en detalle">{kw.map((k, i) => <button key={k} className={f === i ? 'active' : ''} aria-pressed={f === i} onClick={() => setFocus(i)}><i className="dot" style={{background: color(i)}} />{k}</button>)}</div>}
     </div>
 
-    <div className="demand-cards daily-cards">
+    {status.some(x => x.kind !== 'ok') && <div className="notice daily-notice"><AlertCircle size={17} /><div>
+      <strong>Datos de cada producto</strong>
+      <ul>{status.map((x, i) => x.text && <li key={kw[i]}><i className="dot" style={{background: color(i)}} /> {x.text}</li>)}</ul>
+      {status.some(x => x.kind === 'none') && <p>Los productos con pocas búsquedas no tienen datos por día en Google, pero sí por mes.{onDemand && <> <button className="link-button" onClick={onDemand}>Ver en Demanda en Google</button></>}</p>}
+    </div></div>}
+
+    {!focusShown ? <article className="panel daily-empty"><Empty title={'Sin datos por día de «' + kw[f] + '»'} text={focusMsg} /></article> : <div className="demand-cards daily-cards">
       <article className="metric"><div className="metric-top"><span>{current ? 'En lo que va de mes' : 'Total del mes'}</span><TrendingUp size={17} /></div><strong>{s.total !== null ? (cal?.direct && !current ? '' : '~') + fmt(s.total) : '—'}</strong><p>{s.total === null ? 'solo índice: falta el total de Google Ads' : cal?.direct && !current ? 'búsquedas (total real de Google Ads)' : `estimado · escala de ${ymName(cal!.month)}`}</p></article>
       <article className="metric"><div className="metric-top"><span>Día pico</span><CalendarDays size={17} /></div><strong>{s.peak ? cap(`${WEEKDAYS[s.peak.weekday]} ${s.peak.day}`) : '—'}</strong><p>{s.peak ? (s.useEstimate ? '~' + fmt(s.peak.v) + ' búsquedas' : 'índice ' + fmt(s.peak.v)) : 'sin datos'}</p></article>
       <article className="metric"><div className="metric-top"><span>Mejor día de la semana</span><Repeat size={17} /></div><strong>{s.bestWeekday !== null ? cap(WEEKDAYS_LONG[s.bestWeekday]) : '—'}</strong><p>{s.bestWeekday !== null ? (s.useEstimate ? '~' : 'índice ') + fmt(s.byWeekday[s.bestWeekday]) + (s.useEstimate ? ' de media' : '') : 'hacen falta 2 semanas de datos'}</p></article>
       <article className="metric"><div className="metric-top"><span>Quincena</span><CalendarRange size={17} /></div><strong className={s.quincenaPct === null ? '' : s.quincenaPct >= 10 ? 'mint-text' : s.quincenaPct <= -10 ? 'red-text' : ''}>{s.quincenaPct === null ? '—' : (s.quincenaPct > 0 ? '+' : '') + fmt(s.quincenaPct) + ' %'}</strong><p>días de cobro frente al resto</p></article>
       <article className="metric"><div className="metric-top"><span>Frente a {MONTHS[prevMonth.month - 1]}</span><TrendingUp size={17} /></div><strong className={(vsPrev(f) ?? 0) >= 10 ? 'mint-text' : (vsPrev(f) ?? 0) <= -10 ? 'red-text' : ''}>{vsPrev(f) === null ? '—' : (vsPrev(f)! > 0 ? '+' : '') + fmt(vsPrev(f)) + ' %'}</strong><p>media diaria frente al mes anterior</p></article>
-    </div>
+    </div>}
 
     <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">DÍA A DÍA</span><h2>Búsquedas de cada día</h2></div><span className="daily-legend"><i /> Quincena</span></div>
       <div className="demand-chart" role="img" aria-label={`Búsquedas por día en ${ymName(month)}`}><ResponsiveContainer width="100%" height={300}>
-        {multi ? <LineChart data={rows} margin={{top: 12, right: 14, bottom: 0, left: 0}}>{qAreas}{grid}{xDays}{yAxis}{tip}<Legend />{kw.map((k, i) => <Line key={k} type="monotone" dataKey={k} stroke={color(i)} strokeWidth={2.2} dot={false} connectNulls isAnimationActive={false} />)}</LineChart>
+        {multi ? <LineChart data={rows} margin={{top: 12, right: 14, bottom: 0, left: 0}}>{qAreas}{grid}{xDays}{yAxis}{tip}<Legend />{kw.map((k, i) => shown(i) && <Line key={k} type="monotone" dataKey={k} name={series.calibration[i]?.proxy !== undefined && est ? k + ' (aprox.)' : k} stroke={color(i)} strokeWidth={2.2} strokeDasharray={series.calibration[i]?.proxy !== undefined && est ? '6 4' : undefined} dot={false} connectNulls isAnimationActive={false} />)}</LineChart>
           : <BarChart data={rows} margin={{top: 12, right: 14, bottom: 0, left: 0}}>{qAreas}{grid}{xDays}{yAxis}{tip}<Bar dataKey={kw[0]} radius={[3, 3, 0, 0]} maxBarSize={22} isAnimationActive={false}>{series.rows.map(r => <Cell key={r.date} fill={isQuincena(r.day, last) ? '#e8bf79' : COLORS[0]} />)}</Bar></BarChart>}
       </ResponsiveContainer></div></article>
 
     <div className="dm-grid">
       <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">CALENDARIO DE CALOR · {kw[f].toUpperCase()}</span><h2>El mes de un vistazo</h2></div></div>
-        <div className="demand-chart"><MonthCalendar month={month} cells={cells} /><p className="dm-foot">Verde más intenso = más búsquedas ese día. «Q» = día de quincena.</p></div></article>
+        {!focusShown ? <Empty title="Sin datos por día" text={focusMsg} /> : <div className="demand-chart"><MonthCalendar month={month} cells={cells} /><p className="dm-foot">Verde más intenso = más búsquedas ese día. «Q» = día de quincena.</p></div>}</article>
       <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">MES ANTERIOR · {kw[f].toUpperCase()}</span><h2>{ymName(month)} frente a {ymName(prevMonth)}</h2></div></div>
-        <div className="demand-chart"><ResponsiveContainer width="100%" height={270}><LineChart data={cmp} margin={{top: 12, right: 14, bottom: 0, left: 0}}>{grid}{xDays}{yAxis}<Tooltip {...tooltip} labelFormatter={(_, p) => String(p?.[0]?.payload?.label ?? '')} formatter={(v, name) => [v === null || v === undefined ? 'sin datos' : (est ? '~' : '') + fmt(Number(v)) + unit, String(name)]} /><Legend />
+        {!focusShown ? <Empty title="Sin datos por día" text={focusMsg} /> : <div className="demand-chart"><ResponsiveContainer width="100%" height={270}><LineChart data={cmp} margin={{top: 12, right: 14, bottom: 0, left: 0}}>{grid}{xDays}{yAxis}<Tooltip {...tooltip} labelFormatter={(_, p) => String(p?.[0]?.payload?.label ?? '')} formatter={(v, name) => [v === null || v === undefined ? 'sin datos' : (est ? '~' : '') + fmt(Number(v)) + unit, String(name)]} /><Legend />
           <Line type="monotone" dataKey={ymName(month)} stroke={color(f)} strokeWidth={2.4} dot={false} connectNulls isAnimationActive={false} />
           <Line type="monotone" dataKey={ymName(prevMonth)} stroke="#8b9aab" strokeWidth={1.8} strokeDasharray="5 4" dot={false} connectNulls isAnimationActive={false} />
-        </LineChart></ResponsiveContainer><p className="dm-foot">Sin costo extra: el mes anterior viene en la misma consulta.</p></div></article>
+        </LineChart></ResponsiveContainer><p className="dm-foot">Sin costo extra: el mes anterior viene en la misma consulta.</p></div>}</article>
     </div>
 
     <div className="dm-grid">
       <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">DÍA DE LA SEMANA</span><h2>Media de lunes a domingo</h2></div></div>
         <div className="demand-chart"><ResponsiveContainer width="100%" height={250}><BarChart data={MON_FIRST.map(w => ({label: WEEKDAYS[w], ...Object.fromEntries(kw.map((k, i) => [k, stats[i].byWeekday[w] === null ? null : Math.round(stats[i].byWeekday[w]!)]))}))} margin={{top: 12, right: 10, bottom: 0, left: 0}}>
           {grid}<XAxis dataKey="label" {...axis} />{yAxis}<Tooltip {...tooltip} formatter={(v, name) => [(est ? '~' : '') + fmt(Number(v)) + (est ? ' de media' : ' (índice medio)'), String(name)]} />{multi && <Legend />}
-          {kw.map((k, i) => <Bar key={k} dataKey={k} fill={color(i)} radius={[4, 4, 0, 0]} maxBarSize={multi ? 16 : 44} isAnimationActive={false} />)}
+          {kw.map((k, i) => shown(i) && <Bar key={k} dataKey={k} fill={color(i)} radius={[4, 4, 0, 0]} maxBarSize={multi ? 16 : 44} isAnimationActive={false} />)}
         </BarChart></ResponsiveContainer></div></article>
       <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">QUINCENA</span><h2>Días de cobro frente al resto</h2></div></div>
-        <div className="demand-chart"><ResponsiveContainer width="100%" height={250}><BarChart data={kw.map((k, i) => ({label: k, v: stats[i].quincenaPct}))} margin={{top: 18, right: 10, bottom: 0, left: 0}}>
+        <div className="demand-chart"><ResponsiveContainer width="100%" height={250}><BarChart data={kw.map((k, i) => ({label: k, v: shown(i) ? stats[i].quincenaPct : null}))} margin={{top: 18, right: 10, bottom: 0, left: 0}}>
           {grid}<XAxis dataKey="label" {...axis} />{yAxis}<Tooltip {...tooltip} formatter={v => [(Number(v) > 0 ? '+' : '') + fmt(Number(v)) + ' %', 'Quincena frente al resto']} />
           <Bar dataKey="v" radius={[4, 4, 0, 0]} maxBarSize={56} isAnimationActive={false}>{kw.map((k, i) => <Cell key={k} fill={(stats[i].quincenaPct ?? 0) >= 0 ? color(i) : '#f2949b'} />)}</Bar>
         </BarChart></ResponsiveContainer><p className="dm-foot">Quincena: días 14–16 y fin de mes. Positivo = se busca más cuando se cobra.</p></div></article>
@@ -235,7 +253,7 @@ function DailyReport({resp, month}: {resp: DailyResp; month: YearMonth}) {
 
     <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">ACUMULADO</span><h2>Cómo se suman las búsquedas del mes</h2></div></div>
       <div className="demand-chart"><ResponsiveContainer width="100%" height={260}><LineChart data={cum} margin={{top: 12, right: 14, bottom: 0, left: 0}}>{grid}{xDays}{yAxis}{tip}{multi && <Legend />}
-        {kw.map((k, i) => <Line key={k} type="monotone" dataKey={k} stroke={color(i)} strokeWidth={2.2} dot={false} isAnimationActive={false} />)}</LineChart></ResponsiveContainer>
+        {kw.map((k, i) => shown(i) && <Line key={k} type="monotone" dataKey={k} stroke={color(i)} strokeWidth={2.2} strokeDasharray={series.calibration[i]?.proxy !== undefined && est ? '6 4' : undefined} dot={false} isAnimationActive={false} />)}</LineChart></ResponsiveContainer>
         <p className="dm-foot">Una subida empinada marca los días que más aportan al total del mes.</p></div></article>
 
     <article className="panel"><div className="panel-header"><div><span className="section-eyebrow">DETALLE</span><h2>Todos los días</h2></div><button className="btn" onClick={() => exportDays(series, kw, month)}><Download size={16} />CSV</button></div>
@@ -245,7 +263,7 @@ function DailyReport({resp, month}: {resp: DailyResp; month: YearMonth}) {
 
     <div className="report-note"><AlertCircle size={18} /><p><strong>Cómo se calcula:</strong> Google Trends da la forma de cada día (0–100, cada producto en su propia escala) y Google Ads el total del mes; las búsquedas por día se reparten según esa forma, así que son <strong>aproximadas</strong>.
       {series.calibration.some(c => c && !c.direct) && <> Google Ads aún no publica el total de {ymName(month)}: la escala sale de {ymName(series.calibration.find(c => c && !c.direct)!.month)}.</>}
-      {series.noData.some(Boolean) && <> {kw.filter((_, i) => series.noData[i]).map(k => '«' + k + '»').join(', ')}: sin datos diarios suficientes en Trends.</>}</p></div>
+      {series.calibration.some(c => c?.proxy !== undefined) && <> Las líneas punteadas son aproximadas: usan el patrón diario de otro producto de la búsqueda.</>}</p></div>
   </section>;
 }
 

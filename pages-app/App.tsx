@@ -62,7 +62,7 @@ export default function App({user, onLogout}: {user?: User; onLogout?: () => Pro
         {!user && <div className="local-storage-note"><Radar size={15} /><span>Versión pública de ejemplo · Datos reales de una prueba en DataForSEO</span></div>}
         <div className="page-heading"><div><div className="eyebrow"><span className="little-line" /> INTELIGENCIA PARA VENDER MEJOR</div><h1>{page.title}</h1><p>{page.text}</p></div></div>
         {nav === 'demanda' && <DemandView onDays={k => {setPreset({keywords: k, n: Date.now()}); go('dias');}} onForecast={k => {setPreset({keywords: k, n: Date.now()}); go('pronostico');}} />}
-        {nav === 'dias' && <DailyPage key={'d' + (preset?.n ?? 0)} preset={preset} />}
+        {nav === 'dias' && <DailyPage key={'d' + (preset?.n ?? 0)} preset={preset} onDemand={() => go('demanda')} />}
         {nav === 'pronostico' && <ForecastPage key={'p' + (preset?.n ?? 0)} preset={preset} />}
         {nav === 'metodo' && <MethodView />}
         {nav === 'usuarios' && user && <UsersView me={user} />}

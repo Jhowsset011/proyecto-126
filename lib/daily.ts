@@ -87,31 +87,54 @@ export function mergeSeries(list: (WordSeries | undefined)[]): DayPoint[] {
 }
 
 export type DailyRow = {date: string; day: number; weekday: number; index: (number | null)[]; estimate: (number | null)[]};
+export type DailyCalibration = {month: YearMonth; volume: number; direct: boolean; proxy?: number};
 export type DailySeries = {
   rows: DailyRow[];
   // Por palabra: de dónde sale la escala (mes de Google Ads) o null si solo hay índice.
-  calibration: ({month: YearMonth; volume: number; direct: boolean} | null)[];
-  noData: boolean[]; // Google Trends sin datos suficientes para esa palabra
+  // proxy = índice de la palabra cuyo patrón diario se usó porque esta no tiene días propios en Trends.
+  calibration: (DailyCalibration | null)[];
+  noData: boolean[]; // Google Trends sin datos suficientes para esa palabra en el mes
+  daysWithData: number[]; // días del mes con búsquedas (índice > 0) en Google Trends
 };
 
+// Una serie sin ningún día con búsquedas (Trends devolvió vacío o solo ceros).
+export const isEmptySeries = (s: WordSeries | undefined) => !(s ?? []).some(([, v]) => (v ?? 0) > 0);
+
 // Reparte el total mensual de Google Ads según la forma diaria de Google Trends.
+// Si una palabra no tiene días propios en Trends pero sí total en Google Ads, se reparte con el patrón
+// diario de la palabra de la búsqueda que tenga más datos (aproximado; se marca como «proxy»).
 export function estimateDaily(days: DayPoint[], items: DemandItem[], month: YearMonth): DailySeries {
   const inMonth = (d: string, p: YearMonth) => d.startsWith(`${p.year}-${pad(p.month)}-`);
   const sumIn = (i: number, p: YearMonth) => days.filter(d => inMonth(d.date, p)).reduce((s, d) => s + (d.values[i] ?? 0), 0);
-  const calibration = items.map((it, i) => {
+  const monthDays = days.filter(d => inMonth(d.date, month));
+  const daysWithData = items.map((_, i) => monthDays.filter(d => (d.values[i] ?? 0) > 0).length);
+  const noData = daysWithData.map(n => n === 0);
+  const scale = (vol: (p: YearMonth) => number | null, shape: number) => {
     for (let k = ymIndex(month); k >= ymIndex(month) - 2; k--) {
-      const p = fromIndex(k), vol = volumeIn(it, p), sum = sumIn(i, p);
-      if (vol !== null && vol > 0 && sum > 0) return {month: p, volume: vol, direct: k === ymIndex(month), factor: vol / sum};
+      const p = fromIndex(k), v = vol(p), sum = sumIn(shape, p);
+      if (v !== null && v > 0 && sum > 0) return {month: p, volume: v, direct: k === ymIndex(month), factor: v / sum};
     }
     return null;
+  };
+  const own = items.map((it, i) => (noData[i] ? null : scale(p => volumeIn(it, p), i)));
+  // Palabra guía: con escala propia y la mayor cantidad de días con búsquedas en el mes.
+  let anchor = -1;
+  own.forEach((c, i) => { if (c && (anchor < 0 || daysWithData[i] > daysWithData[anchor])) anchor = i; });
+  type Cal = {month: YearMonth; volume: number; direct: boolean; factor: number; shape: number; proxy?: number};
+  const calibration = items.map((it, i): Cal | null => {
+    if (own[i] || !noData[i] || anchor < 0) return own[i] ? {...own[i]!, shape: i} : null;
+    const c = scale(p => volumeIn(it, p), anchor);
+    return c ? {...c, shape: anchor, proxy: anchor} : null;
   });
-  const rows = days.filter(d => inMonth(d.date, month)).map(d => {
+  const rows = monthDays.map(d => {
     const dt = new Date(parseIso(d.date));
     return {date: d.date, day: dt.getUTCDate(), weekday: dt.getUTCDay(), index: d.values,
-      estimate: d.values.map((v, i) => (v === null || !calibration[i] ? null : Math.round(v * calibration[i]!.factor)))};
+      estimate: d.values.map((_, i) => {
+        const c = calibration[i], v = c ? d.values[c.shape] : null;
+        return v === null || v === undefined || !c ? null : Math.round(v * c.factor);
+      })};
   });
-  const noData = items.map((_, i) => !rows.some(r => (r.index[i] ?? 0) > 0));
-  return {rows, calibration: calibration.map(c => (c ? {month: c.month, volume: c.volume, direct: c.direct} : null)), noData};
+  return {rows, calibration: calibration.map(c => (c ? {month: c.month, volume: c.volume, direct: c.direct, ...(c.proxy !== undefined ? {proxy: c.proxy} : {})} : null)), noData, daysWithData};
 }
 
 export const WEEKDAYS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
@@ -125,7 +148,8 @@ const mean = (xs: number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.l
 // Resumen de una palabra en el mes: pico, media, mejor día de la semana y efecto quincena.
 export function dailyStats(series: DailySeries, i: number, month: YearMonth) {
   const useEst = series.calibration[i] !== null;
-  const pts = series.rows.map(r => ({...r, v: useEst ? r.estimate[i] : r.index[i]})).filter((r): r is typeof r & {v: number} => r.v !== null);
+  const usable = !series.noData[i] || series.calibration[i]?.proxy !== undefined;
+  const pts = !usable ? [] : series.rows.map(r => ({...r, v: useEst ? r.estimate[i] : r.index[i]})).filter((r): r is typeof r & {v: number} => r.v !== null);
   const peak = pts.reduce<(typeof pts)[number] | null>((best, r) => (!best || r.v > best.v ? r : best), null);
   const byWeekday = WEEKDAYS.map((_, w) => mean(pts.filter(r => r.weekday === w).map(r => r.v)));
   let bestWeekday: number | null = null;
@@ -137,7 +161,7 @@ export function dailyStats(series: DailySeries, i: number, month: YearMonth) {
   const q = mean(pts.filter(r => isQuincena(r.day, last)).map(r => r.v)), rest = mean(pts.filter(r => !isQuincena(r.day, last)).map(r => r.v));
   return {
     useEstimate: useEst,
-    total: useEst ? pts.reduce((s, r) => s + r.v, 0) : null,
+    total: useEst && pts.length ? pts.reduce((s, r) => s + r.v, 0) : null,
     average: mean(pts.map(r => r.v)),
     peak,
     byWeekday,

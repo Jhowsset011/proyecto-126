@@ -80,7 +80,7 @@ function trendsResponse(keywords, from, to, value = (d, i) => 40 + ((d * 7 + i *
   const data = [];
   for (let t = Date.parse(from + 'T00:00:00Z'); t <= Date.parse(to + 'T00:00:00Z'); t += 86400000) {
     const date = new Date(t).toISOString().slice(0, 10), d = new Date(t).getUTCDate();
-    data.push({date_from: date, date_to: date, timestamp: t / 1000, missing_data: false, values: keywords.map((_, i) => value(d, i))});
+    data.push({date_from: date, date_to: date, timestamp: t / 1000, missing_data: false, values: keywords.map((_, i) => value(d, i, date))});
   }
   return {status_code: 20000, tasks: [{status_code: 20000, cost: 0.009, result: [{keywords, items: [{type: 'google_trends_graph', keywords, data}]}]}]};
 }
@@ -136,6 +136,28 @@ test('por días: reparte el total de Google Ads según la forma de Trends', () =
   assert.equal(Daily.dailyStats(dec, 1, {year: 2026, month: 12}).total, null, 'sin total de Google Ads solo hay índice');
 });
 
+test('por días: producto sin días propios en Trends usa el patrón de otro (aproximado) y no inventa ceros', () => {
+  const ads = [item('monitor', [[2026, 11, 3000]]), item('monitor curvo', [[2026, 9, 300]]), item('mag 321cqf e18', []), item('monitor 2k', [])];
+  const kws = ads.map(a => a.keyword);
+  const days = Daily.parseTrends(trendsResponse(kws, '2026-09-01', '2026-11-30', (d, i, date) => (i === 0 ? (d === 5 ? 100 : 40) : i === 1 ? (date.startsWith('2026-09') ? 20 : 0) : i === 3 ? (d === 12 && date.startsWith('2026-11') ? 100 : 0) : 0)), kws).days;
+  const nov = Daily.estimateDaily(days, ads, {year: 2026, month: 11});
+  assert.deepEqual(nov.noData, [false, true, true, false]);
+  assert.equal(nov.daysWithData[3], 1);
+  assert.equal(nov.calibration[1].proxy, 0, '«monitor curvo» se reparte con el patrón de «monitor»');
+  assert.deepEqual(nov.calibration[1].month, {year: 2026, month: 9});
+  assert.equal(nov.calibration[2], null, 'sin total de Google Ads no hay estimación');
+  assert.equal(nov.calibration[3], null);
+  const peak = nov.rows.find(r => r.day === 5);
+  assert.ok(peak.estimate[1] > nov.rows.find(r => r.day === 6).estimate[1], 'sigue la forma de «monitor»');
+  assert.ok(nov.rows.every(r => r.estimate[2] === null));
+  const none = Daily.dailyStats(nov, 2, {year: 2026, month: 11});
+  assert.equal(none.total, null, 'sin datos: nada de «~0»');
+  assert.equal(none.peak, null);
+  assert.ok(Daily.dailyStats(nov, 1, {year: 2026, month: 11}).total > 0);
+  assert.equal(Daily.isEmptySeries([['2026-11-01', 0], ['2026-11-02', null]]), true);
+  assert.equal(Daily.isEmptySeries([['2026-11-01', 3]]), false);
+});
+
 // ---- Servidor (Cloudflare Worker) con D1 simulado sobre SQLite real ----
 function fakeD1() {
   const db = new DatabaseSync(':memory:');
@@ -156,7 +178,7 @@ function setup({budget = '1'} = {}) {
   globalThis.fetch = async (url, init) => {
     const body = JSON.parse(init.body);
     calls.push({url, body, auth: init.headers.Authorization});
-    if (url.includes('/google_trends/')) return new Response(JSON.stringify(trendsResponse(body[0].keywords, body[0].date_from, body[0].date_to)), {status: 200});
+    if (url.includes('/google_trends/')) return new Response(JSON.stringify(trendsResponse(body[0].keywords, body[0].date_from, body[0].date_to, ...(body[0].keywords[0].startsWith('raro') ? [() => 0] : []))), {status: 200});
     return new Response(JSON.stringify(fixture), {status: 200});
   };
   // Cliente con su propia cookie de sesión.
@@ -281,6 +303,25 @@ test('lista de 1.000 palabras: una sola consulta, caché de 30 días y pocas ope
   assert.equal((await admin.send('/api/history/item?id=99999')).status, 404);
   assert.equal((await admin.send('/api/volume', {keywords: ['!!!', 'x'], mode: 'lista'})).status, 400);
   assert.equal((await admin.send('/api/volume', {keywords: Array.from({length: 6}, (_, i) => 'p ' + i), mode: 'comparar'})).status, 400);
+});
+
+test('por días: una respuesta vacía de Trends no se guarda un año y se vuelve a consultar', async () => {
+  const {admin, calls, env} = await withAdmin();
+  const months = Daily.dailyMonths(), m = Daily.ymKeyOf(months[3]), w = Daily.trendWindow(months[3]);
+  const trendCalls = () => calls.filter(c => c.url.includes('/google_trends/')).length;
+  await admin.send('/api/daily', {keywords: ['raro uno'], months: [m]});
+  assert.equal(trendCalls(), 1);
+  const row = kind => env.DB.prepare('SELECT expires_at FROM demand_cache WHERE kind = ? AND keyword = ?').bind(kind, `raro uno|${w.from}|${w.to}`).first();
+  assert.equal(await row('trend'), null, 'no se guarda como dato de un año');
+  assert.ok(((await row('trend0')).expires_at - Date.now()) / 86400000 <= 1, 'vacío: solo hasta el día siguiente');
+  const r = await admin.send('/api/daily', {keywords: ['raro uno'], months: [m]});
+  assert.equal(trendCalls(), 1, 'el mismo día sale gratis');
+  assert.equal(r.data.cost, 0);
+  // Un vacío guardado antes por un año (versión anterior) se vuelve a consultar.
+  await env.DB.prepare("INSERT INTO demand_cache (kind, keyword, data, expires_at) VALUES ('trend', ?, ?, ?)").bind(`raro dos|${w.from}|${w.to}`, JSON.stringify([[w.from, 0]]), Date.now() + 365 * 86400000).run();
+  assert.equal((await admin.send('/api/daily/preview', {keywords: ['raro dos'], months: [m]})).data.trendsNew, 1);
+  await admin.send('/api/daily', {keywords: ['raro dos'], months: [m]});
+  assert.equal(trendCalls(), 2);
 });
 
 test('por días: cada producto y mes se consulta solo y se guarda; lo ya buscado sale gratis', async () => {

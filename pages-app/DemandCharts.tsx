@@ -1,5 +1,5 @@
 // Gráficos del buscador de demanda: cada uno responde a una pregunta distinta sobre las palabras clave.
-import {useState} from 'react';
+import {useState, type ReactNode} from 'react';
 import {Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, LabelList, Line, LineChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis} from 'recharts';
 import {AreaChart as AreaIcon, BarChart3, LineChart as LineIcon} from 'lucide-react';
 import {MONTHS, monthLabel, summarize, type DemandItem} from '../lib/demand';
@@ -11,7 +11,7 @@ export const fmt = (n: number | null | undefined, digits = 0) => (n === null || 
 export const axis = {stroke: '#8b9aab', tick: {fontSize: 12}, tickLine: false, axisLine: false} as const;
 export const tooltip = {contentStyle: {background: '#17212d', border: '1px solid #344c5d', borderRadius: 8}, labelStyle: {color: '#e9eff5'}, itemStyle: {color: '#e9eff5'}, cursor: {fill: 'rgba(133,186,255,.08)'}} as const;
 
-export function Empty({title, text}: {title: string; text: string}) {
+export function Empty({title, text}: {title: string; text: ReactNode}) {
   return <div className="empty dm-empty"><h3>{title}</h3><p>{text}</p></div>;
 }
 

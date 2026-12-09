@@ -1,5 +1,5 @@
 // KODEX Radar en Cloudflare: sirve la página, gestiona el login y consulta DataForSEO de forma segura.
-import {ADS_COST_USD, DAILY_MAX_KEYWORDS, TRENDS_COST_USD, parseMonthKey, parseTrends, seriesOf, todayRD, trendWindow, ymKeyOf, type WordSeries} from '../../lib/daily';
+import {ADS_COST_USD, DAILY_MAX_KEYWORDS, TRENDS_COST_USD, parseMonthKey, isEmptySeries, parseTrends, seriesOf, todayRD, trendWindow, ymKeyOf, type WordSeries} from '../../lib/daily';
 import {DO_LOCATION_CODE, MAX_COMPARE, MAX_KEYWORDS, normalizeKeyword, parseDataForSeo, prepareKeywords, type DemandItem, type SearchMode} from '../../lib/demand';
 import {clearFailures, createSession, hashPassword, recordFailure, sessionCookie, sessionUser, tooManyAttempts, sameSecret, validateName, validatePassword, validateUsername, verifyPassword} from './auth';
 import {addSpend, cacheGet, cacheGetMany, cachePut, ensureSchema, getSearch, listDailySearches, listSearches, publicUser, saveDailySearch, saveSearch, spentToday, type DailyKind, type UserRow} from './db';
@@ -143,7 +143,12 @@ async function daily(env: Env, user: UserRow, body: Record<string, unknown>, pre
   const months = [...new Set(rawMonths.map(m => ymKeyOf(parseMonthKey(m, today))))];
   const wins = months.map(m => ({key: m, ...trendWindow(parseMonthKey(m, today), today)}));
   const pairs = wins.flatMap(w => keywords.map(k => ({w, k, id: `${k}|${w.from}|${w.to}`})));
+  // Una respuesta vacía de Trends (producto con muy pocas búsquedas) no se guarda un año: se guarda aparte
+  // solo hasta el día siguiente, para volver a consultarla después.
   const cached = await cacheGetMany<WordSeries>(env.DB, 'trend', pairs.map(p => p.id));
+  const empties = await cacheGetMany<WordSeries>(env.DB, 'trend0', pairs.map(p => p.id));
+  for (const [id, v] of [...cached]) if (isEmptySeries(v)) cached.delete(id);
+  for (const [id, v] of empties) if (!cached.has(id)) cached.set(id, v);
   const missing = pairs.filter(p => !cached.has(p.id));
   const adsCached = await cacheGetMany<DemandItem>(env.DB, 'vol', keywords);
   const adsMissing = keywords.filter(k => !adsCached.has(k));
@@ -168,9 +173,10 @@ async function daily(env: Env, user: UserRow, body: Record<string, unknown>, pre
     });
     await addSpend(env.DB, cost - ads.cost);
     const recent = (to: string) => Date.parse(today) - Date.parse(to) < 4 * 86400000;
-    const entries = [...fresh.entries()].map(([id, v]) => ({id, v, recent: recent(missing.find(p => p.id === id)!.w.to)}));
-    await cachePut(env.DB, 'trend', entries.filter(e => !e.recent).map(e => [e.id, e.v]), 365 * 86400000);
-    await cachePut(env.DB, 'trend', entries.filter(e => e.recent).map(e => [e.id, e.v]), 86400000);
+    const entries = [...fresh.entries()].map(([id, v]) => ({id, v, recent: recent(missing.find(p => p.id === id)!.w.to), empty: isEmptySeries(v)}));
+    await cachePut(env.DB, 'trend', entries.filter(e => !e.empty && !e.recent).map(e => [e.id, e.v]), 365 * 86400000);
+    await cachePut(env.DB, 'trend', entries.filter(e => !e.empty && e.recent).map(e => [e.id, e.v]), 86400000);
+    await cachePut(env.DB, 'trend0', entries.filter(e => e.empty).map(e => [e.id, e.v]), 86400000);
     if (failures.length) throw failures[0] instanceof HttpError ? failures[0] : new HttpError(502, failures[0].message);
   }
   const kind: DailyKind = body.kind === 'pronostico' ? 'pronostico' : 'dias';
